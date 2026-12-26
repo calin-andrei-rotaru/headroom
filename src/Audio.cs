@@ -7,7 +7,8 @@ namespace Headroom
     public sealed class Endpoint
     {
         public string Id, Name;
-        public bool IsDefault, Disabled, IsUsb; // IsUsb: through the dongle, not Bluetooth
+        public bool IsDefault, Disabled, IsUsb, Picked; // IsUsb: a dongle or cable, not Bluetooth
+        public int Match; // how sure we are that it's a HyperX headset
         internal IAudioEndpointVolume Volume;
 
         public double Level
@@ -47,24 +48,59 @@ namespace Headroom
             return null;
         }
 
-        // Finds the active Cloud III S device, or null.
-        public static Endpoint Find(bool microphone)
+        // Your own choice of headset and microphone, by device id. Null picks a HyperX headset by itself.
+        public static string PickedOutput, PickedMic;
+
+        // True when the headset can play sound now. A dongle stays listed in Windows while its headset is off, so that alone doesn't count.
+        public static bool Ready(HeadsetState s)
         {
-            int flow = microphone ? 1 : 0;
+            if (s.Linked) return true;
+            if (s.Dongle) return false;
+            var e = Find(false); return e != null && (e.Picked || e.IsUsb);
+        }
+
+        // A short name such as "Cloud III S" or whatever Windows calls the device.
+        public string Short { get { int a = Name.IndexOf('('), b = Name.LastIndexOf(')'); return a > 0 && b > a ? Name.Substring(a + 1, b - a - 1) : Name; } }
+
+        // A HyperX headset scores above 0. Their stand-alone microphones, such as the QuadCast, don't.
+        public static int Score(string name, string device)
+        {
+            if (Virtual.Is(name)) return 0;
+            if (Model.From(device) != null) return 3;
+            bool cloud = name.IndexOf("Cloud", StringComparison.OrdinalIgnoreCase) >= 0;
+            foreach (string s in new[] { "HyperX", "Cloud II", "Cloud Alpha", "Cloud Flight", "Cloud Stinger", "Cloud Mix" })
+                if (cloud && name.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0) return 2;
+            return 0;
+        }
+
+        // Everything that's switched on and plugged in, apart from virtual devices.
+        public static System.Collections.Generic.List<Endpoint> All(bool microphone)
+        {
+            var found = new System.Collections.Generic.List<Endpoint>(); int flow = microphone ? 1 : 0, n;
             var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-            string def = DefaultId(en, flow);
-            IMMDeviceCollection all; int n;
-            if (en.EnumAudioEndpoints(flow, 1, out all) != 0 || all.GetCount(out n) != 0) return null;
-            Endpoint best = null;
+            string def = DefaultId(en, flow), picked = microphone ? PickedMic : PickedOutput;
+            IMMDeviceCollection all;
+            if (en.EnumAudioEndpoints(flow, 1, out all) != 0 || all.GetCount(out n) != 0) return found;
             for (int i = 0; i < n; i++)
             {
-                IMMDevice d; if (all.Item(i, out d) != 0) continue;
-                string name = NameOf(d), id;
-                if (name.IndexOf("Cloud III S", StringComparison.OrdinalIgnoreCase) < 0 || d.GetId(out id) != 0) continue;
+                IMMDevice d; string id; if (all.Item(i, out d) != 0 || d.GetId(out id) != 0) continue;
+                string name = NameOf(d), device = Text(d, 39, "b3f8fa53-0004-438e-9003-51a46e139bfc");
+                if (Virtual.Is(name)) continue;
                 object v; Guid iid = typeof(IAudioEndpointVolume).GUID;
                 if (d.Activate(ref iid, 23, IntPtr.Zero, out v) != 0) continue;
-                var e = new Endpoint { Id = id, Name = name, IsDefault = id == def, IsUsb = Text(d, 39, "b3f8fa53-0004-438e-9003-51a46e139bfc").IndexOf(@"USB\VID_03F0", StringComparison.OrdinalIgnoreCase) >= 0, Volume = (IAudioEndpointVolume)v };
-                if (best == null || e.IsDefault) best = e;
+                found.Add(new Endpoint { Id = id, Name = name, IsDefault = id == def, Picked = id == picked, IsUsb = device.IndexOf(@"USB\VID_", StringComparison.OrdinalIgnoreCase) >= 0, Match = Score(name, device), Volume = (IAudioEndpointVolume)v });
+            }
+            return found;
+        }
+
+        // The device you picked, or else the best HyperX headset, or null.
+        public static Endpoint Find(bool microphone)
+        {
+            Endpoint best = null; int top = 0;
+            foreach (var e in All(microphone))
+            {
+                int score = e.Picked ? 100 : e.Match == 0 ? 0 : e.Match * 2 + (e.IsDefault ? 1 : 0);
+                if (score > top) { best = e; top = score; }
             }
             return best;
         }

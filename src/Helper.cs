@@ -68,12 +68,13 @@ namespace Headroom
     {
         delegate void Callback(IntPtr hook, uint ev, IntPtr w, int obj, int child, uint thread, uint time);
         readonly Callback callback; readonly IntPtr hook;
-        readonly Func<Settings> settings; readonly Headset headset;
+        readonly Func<Settings> settings; readonly Action<double[]> play;
         string playing, surroundBefore; bool soundChanged;
 
-        public GameWatch(Headset h, Func<Settings> s)
+        // 'play' gets a game's curve, and null when your own should come back.
+        public GameWatch(Action<double[]> p, Func<Settings> s)
         {
-            headset = h; settings = s;
+            play = p; settings = s;
             callback = delegate(IntPtr a, uint b, IntPtr w, int c, int d, uint e, uint f) { Front(w); };
             hook = SetWinEventHook(3, 3, IntPtr.Zero, callback, 0, 0, 0);
         }
@@ -91,7 +92,7 @@ namespace Headroom
             Stop();
             playing = exe;
             var sound = g.Sound == null ? null : settings().Find(g.Sound);
-            if (sound != null) { headset.SetEq(sound.Gains, null); soundChanged = true; }
+            if (sound != null) { play(sound.Gains); soundChanged = true; }
             var ep = g.Surround == null || settings().OwnSurround ? null : Endpoint.Find(false);
             if (ep == null) return;
             string now = Spatial.Read(ep.Id);
@@ -111,7 +112,7 @@ namespace Headroom
         {
             if (playing == null) return;
             playing = null;
-            if (soundChanged) headset.SetEq(settings().Current ?? new double[10], null);
+            if (soundChanged) play(null);
             soundChanged = false;
             var ep = surroundBefore == null ? null : Endpoint.Find(false);
             if (ep != null) Spatial.Set(ep.Id, surroundBefore, delegate { });

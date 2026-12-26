@@ -171,7 +171,7 @@
   <DockPanel Margin="16,20,16,20">
     <DockPanel DockPanel.Dock="Left" Width="196" Margin="0,0,20,0">
       <StackPanel DockPanel.Dock="Top" Margin="14,4,0,20">
-        <TextBlock Text="Cloud III S" FontSize="20" FontWeight="SemiBold"/>
+        <TextBlock x:Name="Title" Text="Headroom" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"/>
         <TextBlock x:Name="Status" Style="{StaticResource Hint}" Margin="0,2,0,0" AutomationProperties.LiveSetting="Polite"/>
       </StackPanel>
       <StackPanel x:Name="Nav">
@@ -185,7 +185,10 @@
     </DockPanel>
     <Border x:Name="Notice" DockPanel.Dock="Top" Style="{StaticResource Card}" Background="{DynamicResource NoticeBg}" Visibility="Collapsed">
       <DockPanel>
-        <Button x:Name="NoticeButton" DockPanel.Dock="Right" Margin="16,0,0,0" VerticalAlignment="Center"/>
+        <StackPanel DockPanel.Dock="Right" Margin="16,0,0,0" VerticalAlignment="Center">
+          <Button x:Name="NoticeButton"/>
+          <Button x:Name="NoticeButton2" Margin="0,8,0,0" Visibility="Collapsed"/>
+        </StackPanel>
         <TextBlock x:Name="NoticeText" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
       </DockPanel>
     </Border>
@@ -195,7 +198,7 @@
           <Border Style="{StaticResource Card}">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
-              <Grid Width="156" Height="156" Margin="8,8,32,8">
+              <Grid x:Name="RingBox" Width="156" Height="156" Margin="8,8,32,8">
                 <Ellipse Stroke="{DynamicResource Track}" StrokeThickness="10"/>
                 <Path x:Name="Ring" Stroke="{DynamicResource Accent}" StrokeThickness="10" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                 <StackPanel VerticalAlignment="Center">
@@ -255,6 +258,9 @@
                 <Button x:Name="Paste" Content="Paste sound code" Margin="0,0,8,8"/>
                 <Button x:Name="Delete" Margin="0,0,8,8" Visibility="Collapsed"/>
               </WrapPanel>
+              <CheckBox x:Name="EqOnPc" Margin="0,18,0,0" AutomationProperties.Name="Shape the sound on this PC instead">
+                <StackPanel><TextBlock Text="Shape the sound on this PC instead"/><TextBlock Text="Leaves the sound stored on your headset alone. Adds a short delay and uses a little processor time." Style="{StaticResource Hint}"/></StackPanel>
+              </CheckBox>
             </StackPanel>
           </Border>
         </StackPanel>
@@ -298,6 +304,8 @@
           <Border x:Name="CleanCard" Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="Clean up my voice" Style="{StaticResource H}"/>
             <TextBlock x:Name="CleanHint" Style="{StaticResource Hint}" Margin="0,2,0,0"/>
+            <Button x:Name="GetCable" Content="Get VB-CABLE" HorizontalAlignment="Left" Margin="0,12,0,0" Visibility="Collapsed"/>
+            <StackPanel x:Name="CleanOptions">
             <TextBlock Text="Remove background noise" Margin="0,16,0,8"/>
             <WrapPanel x:Name="NoiseChips" Margin="0,0,0,-8"/>
             <CheckBox x:Name="Rumble" Margin="0,16,0,0" AutomationProperties.Name="Cut low rumble">
@@ -312,6 +320,7 @@
             <CheckBox x:Name="Clarity" Margin="0,16,0,0" AutomationProperties.Name="Extra clarity">
               <StackPanel><TextBlock Text="Extra clarity"/><TextBlock Text="Brings speech forward in a busy game." Style="{StaticResource Hint}"/></StackPanel>
             </CheckBox>
+            </StackPanel>
           </StackPanel></Border>
           <Border x:Name="MicTestCard" Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="How do I sound?" Style="{StaticResource H}"/>
@@ -349,14 +358,26 @@
         </StackPanel>
 
         <StackPanel x:Name="Settings" Visibility="Collapsed">
-          <Border Style="{StaticResource Card}"><StackPanel x:Name="DevicePanel">
+          <Border Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="Headset" Style="{StaticResource H}"/>
+            <TextBlock Text="Automatic finds a HyperX headset. You can also pick one from any other brand." Style="{StaticResource Hint}" Margin="0,2,0,0"/>
+            <DockPanel Margin="0,14,0,0"><Button x:Name="PickOutput" DockPanel.Dock="Right" MinWidth="130" Margin="16,0,0,0"/><TextBlock Text="Headphones" VerticalAlignment="Center"/></DockPanel>
+            <DockPanel Margin="0,10,0,0"><Button x:Name="PickMic" DockPanel.Dock="Right" MinWidth="130" Margin="16,0,0,0"/><TextBlock Text="Microphone" VerticalAlignment="Center"/></DockPanel>
+            <StackPanel x:Name="Untested" Margin="0,14,0,0" Visibility="Collapsed">
+              <TextBlock Text="Support for this model follows published notes and hasn't been tried on a real one yet. Does everything work?" Style="{StaticResource Hint}"/>
+              <Button x:Name="Report" Content="Tell us on GitHub" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+            </StackPanel>
+          </StackPanel></Border>
+          <Border x:Name="DeviceCard" Style="{StaticResource Card}"><StackPanel x:Name="DevicePanel">
+            <TextBlock Text="On the headset" Style="{StaticResource H}"/>
             <CheckBox x:Name="Prompts" Margin="0,12,0,0" AutomationProperties.Name="Voice prompts">
               <StackPanel><TextBlock Text="Voice prompts"/><TextBlock Text="Spoken messages such as power on and low battery." Style="{StaticResource Hint}"/></StackPanel>
             </CheckBox>
+            <StackPanel x:Name="AutoOffPanel">
             <TextBlock Text="Switch off when silent" Margin="0,16,0,0"/>
             <TextBlock Text="Saves battery. Very quiet sound can count as silence." Style="{StaticResource Hint}" Margin="0,0,0,0"/>
             <WrapPanel x:Name="AutoOff" Margin="0,8,0,-8"/>
+            </StackPanel>
           </StackPanel></Border>
           <Border Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="Helper" Style="{StaticResource H}"/>
@@ -365,7 +386,7 @@
             </CheckBox>
             <StackPanel x:Name="HelperOptions">
             <CheckBox x:Name="AutoSwitch" Margin="0,16,0,0" AutomationProperties.Name="Switch sound to the headset when it turns on">
-              <StackPanel><TextBlock Text="Switch sound to the headset when it turns on"/><TextBlock Text="Goes back to your speakers when it turns off. Works with the dongle." Style="{StaticResource Hint}"/></StackPanel>
+              <StackPanel><TextBlock Text="Switch sound to the headset when it turns on"/><TextBlock Text="Goes back to your speakers when it turns off or is unplugged. Not for Bluetooth." Style="{StaticResource Hint}"/></StackPanel>
             </CheckBox>
             <DockPanel Margin="0,16,0,0">
               <Button x:Name="MuteKeyClear" DockPanel.Dock="Right" Content="Clear" Margin="8,0,0,0"/>
@@ -378,6 +399,11 @@
               <StackPanel><TextBlock Text="Next sound"/><TextBlock Text="Steps through your sounds." Style="{StaticResource Hint}"/></StackPanel>
             </DockPanel>
             </StackPanel>
+          </StackPanel></Border>
+          <Border Style="{StaticResource Card}"><StackPanel>
+            <TextBlock Text="Remove Headroom" Style="{StaticResource H}"/>
+            <TextBlock Text="Stops the helper, puts your sound devices back, and deletes your saved sounds and settings. The sound stored on your headset stays as it is." Style="{StaticResource Hint}" Margin="0,2,0,0"/>
+            <Button x:Name="Remove" Content="Remove from this PC" HorizontalAlignment="Left" Margin="0,12,0,0"/>
           </StackPanel></Border>
         </StackPanel>
       </Grid>

@@ -10,6 +10,7 @@ namespace Headroom
     {
         void Write(byte[] packet);
         byte[] Read(); // blocks; throws once closed or unplugged
+        Model Model { get; }
     }
 
     // Talks to the dongle through Windows' built-in HID driver.
@@ -18,9 +19,11 @@ namespace Headroom
         readonly FileStream reader, writer;
         readonly int inLen, outLen;
 
-        HidTransport(string path, int inputLength, int outputLength)
+        public Model Model { get; private set; }
+
+        HidTransport(string path, int inputLength, int outputLength, Model model)
         {
-            inLen = inputLength; outLen = outputLength;
+            inLen = inputLength; outLen = outputLength; Model = model;
             // Separate handles so a waiting read never holds up a write.
             reader = new FileStream(Open(path, 0x80000000, 0x40000000), FileAccess.Read, 1, true);
             try { writer = new FileStream(Open(path, 0x40000000, 0), FileAccess.Write, 1, false); }
@@ -29,6 +32,7 @@ namespace Headroom
 
         public void Write(byte[] packet)
         {
+            if (Model.Prime != 0) { var r = new byte[inLen]; r[0] = Model.Prime; HidD_GetInputReport(writer.SafeFileHandle, r, r.Length); } // failing is fine
             var b = new byte[outLen];
             Array.Copy(packet, b, Math.Min(packet.Length, outLen));
             writer.Write(b, 0, b.Length);
@@ -48,16 +52,14 @@ namespace Headroom
             try { writer.Dispose(); } catch (IOException) { }
         }
 
-        // Returns null when no supported dongle is plugged in.
+        // Returns null when no supported headset is plugged in.
         public static ITransport Find()
         {
+            Model model = null; var maybe = new List<string[]>();
             foreach (string path in Paths())
             {
-                string p = path.ToLowerInvariant();
-                if (p.IndexOf("vid_03f0") < 0) continue;
-                bool known = false;
-                foreach (int pid in Protocol.Pids) known |= p.IndexOf("pid_" + pid.ToString("x4")) >= 0;
-                if (!known) continue;
+                Model m = Model.From(path);
+                if (m == null || model != null && m != model) continue;
                 Caps caps;
                 using (var h = CreateFile(path, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero))
                 {
@@ -67,10 +69,32 @@ namespace Headroom
                     HidD_FreePreparsedData(data);
                     if (ok != 0x110000) continue;
                 }
-                if (caps.UsagePage == Protocol.UsagePage && caps.Usage == Protocol.Usage && caps.Out >= 10 && caps.In >= 8)
-                    return new HidTransport(path, caps.In, caps.Out);
+                if (caps.Out < 5 || caps.In < 4) continue;
+                if (m.Page != 0 && caps.UsagePage == m.Page && caps.Usage == m.Usage) return new HidTransport(path, caps.In, caps.Out, m);
+                if (m.Tested || caps.UsagePage < 0xFF00) continue; // only ever try the maker's own controls, never a keyboard or volume wheel
+                model = m; maybe.Add(new[] { path, caps.In.ToString(), caps.Out.ToString() });
+            }
+            // Several places to look: use the one that answers a harmless question.
+            for (int i = 0; i < maybe.Count; i++)
+            {
+                HidTransport t;
+                try { t = new HidTransport(maybe[i][0], int.Parse(maybe[i][1]), int.Parse(maybe[i][2]), model); } catch (IOException) { continue; }
+                if (i == maybe.Count - 1 || t.Answers()) return t;
+                t.Dispose();
             }
             return null;
+        }
+
+        bool Answers()
+        {
+            try
+            {
+                Write(Model.Ask(Topic.Link) ?? Model.Ask(Topic.Battery));
+                var b = new byte[inLen]; var wait = reader.BeginRead(b, 0, inLen, null, null);
+                if (!wait.AsyncWaitHandle.WaitOne(400)) return false;
+                reader.EndRead(wait); return Model.Parse(b, new HeadsetState()) != Topic.None;
+            }
+            catch (IOException) { return false; }
         }
 
         static SafeFileHandle Open(string path, uint access, uint flags)
@@ -121,6 +145,7 @@ namespace Headroom
         [DllImport("hid.dll")] static extern void HidD_GetHidGuid(out Guid g);
         [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] static extern bool HidD_GetPreparsedData(SafeFileHandle h, out IntPtr d);
         [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] static extern bool HidD_FreePreparsedData(IntPtr d);
+        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] static extern bool HidD_GetInputReport(SafeFileHandle h, byte[] b, int n);
         [DllImport("hid.dll")] static extern int HidP_GetCaps(IntPtr d, out Caps c);
         [DllImport("setupapi.dll", CharSet = CharSet.Unicode)] static extern IntPtr SetupDiGetClassDevs(ref Guid g, string e, IntPtr w, int f);
         [DllImport("setupapi.dll")] static extern bool SetupDiEnumDeviceInterfaces(IntPtr s, IntPtr i, ref Guid g, int n, ref InterfaceData d);

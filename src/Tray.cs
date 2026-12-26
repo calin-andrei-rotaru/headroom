@@ -19,9 +19,10 @@ namespace Headroom
         readonly NotifyIcon icon = new NotifyIcon();
         readonly MenuItem mute = new MenuItem("Mute microphone");
         readonly Engine engine = new Engine();
-        readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer(), engineTimer = new System.Windows.Forms.Timer(), gameTimer = new System.Windows.Forms.Timer();
+        readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer(), engineTimer = new System.Windows.Forms.Timer(), gameTimer = new System.Windows.Forms.Timer(), usb = new System.Windows.Forms.Timer();
         readonly GameWatch games; readonly Switcher switcher = new Switcher(Settings.DefaultFolder);
         Settings settings = new Settings(Settings.DefaultFolder);
+        double[] gameCurve; Process guard; string title = "Headset";
         IntPtr drawn;
         bool warned, asked;
         string shown;
@@ -59,7 +60,7 @@ namespace Headroom
                 var t = new TrayIcon();
                 ThreadPool.RegisterWaitForSingleObject(quit, delegate { t.BeginInvoke(new Action(Application.Exit)); }, null, -1, true);
                 ThreadPool.RegisterWaitForSingleObject(reload, delegate { t.BeginInvoke(new Action(t.Reload)); }, null, -1, false);
-                Application.ApplicationExit += delegate { t.icon.Visible = false; t.engineTimer.Stop(); t.engine.Dispose(); t.games.Dispose(); Thread.Sleep(200); t.headset.Dispose(); };
+                Application.ApplicationExit += delegate { t.icon.Visible = false; t.engineTimer.Stop(); t.games.Dispose(); t.engine.Dispose(); Thread.Sleep(200); t.headset.Dispose(); };
                 Application.Run();
             }
         }
@@ -71,9 +72,10 @@ namespace Headroom
             mute.Click += delegate { ToggleMute(); };
             icon.ContextMenu = new ContextMenu(new[] { open, mute, new MenuItem("-"), new MenuItem("Close until next sign-in", delegate { Application.Exit(); }) });
             icon.DoubleClick += delegate { Open(); };
+            settings.UseDevices();
             CreateHandle(); // hidden window that hears USB changes and shortcuts
             headset.Changed += delegate { BeginInvoke(new Action(Render)); };
-            games = new GameWatch(headset, delegate { return Fresh(); });
+            games = new GameWatch(Play, delegate { return Fresh(); });
             poll.Interval = 5 * 60 * 1000;
             poll.Tick += delegate { if (headset.State.Dongle) headset.RefreshBattery(); };
             poll.Start();
@@ -83,6 +85,7 @@ namespace Headroom
             engineTimer.Interval = 500;
             engineTimer.Tick += delegate { Guard(delegate { engine.Tick(settings); }); };
             engineTimer.Start();
+            usb.Interval = 1500; usb.Tick += delegate { usb.Stop(); Render(); }; // Windows needs a moment to list a new sound device
             Guard(delegate { Virtual.Release(true); Virtual.Release(false); }); // in case the last run ended badly
             Render(); icon.Visible = true;
             asked = true;
@@ -90,7 +93,24 @@ namespace Headroom
             headset.Refresh();
         }
 
-        Settings Fresh() { if (settings.Outdated) settings = new Settings(Settings.DefaultFolder); return settings; }
+        Settings Fresh() { if (settings.Outdated) { settings = new Settings(Settings.DefaultFolder); settings.UseDevices(); } return settings; }
+
+        // Plays a game's curve, or your own again when it's null.
+        void Play(double[] curve)
+        {
+            var s = Fresh(); var m = headset.State.Model; gameCurve = s.ShapeOnPc(m) ? curve : null;
+            if (s.ShapeOnPc(m)) Render();
+            else if (s.EqAllowed) headset.SetEq(curve ?? s.Current ?? new double[10], null);
+        }
+
+        double[] Curve() { return gameCurve ?? Fresh().PcCurve(headset.State.Model); }
+
+        // While sound runs through the helper, a second copy waits in case the helper crashes. See Guardian.
+        void Watch()
+        {
+            if (engine.Active && (guard == null || guard.HasExited)) guard = Process.Start(new ProcessStartInfo(Assembly.GetEntryAssembly().Location, "--guard " + Process.GetCurrentProcess().Id) { UseShellExecute = false });
+            else if (!engine.Active && guard != null) { try { if (!guard.HasExited) guard.Kill(); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { } guard.Dispose(); guard = null; }
+        }
 
         void Reload() { Keys(false); Fresh(); Keys(true); Render(); }
 
@@ -128,20 +148,22 @@ namespace Headroom
 
         void NextSound()
         {
-            if (!headset.State.Linked) return;
-            var s = Fresh();
+            var state = headset.State; var s = Fresh(); bool pc = s.ShapeOnPc(state.Model);
+            if (!Endpoint.Ready(state)) return;
+            if (!pc && !s.EqAllowed) { icon.ShowBalloonTip(5000, "Pick a sound in Headroom first", "It will explain what happens to the sound stored on your headset.", ToolTipIcon.None); return; }
             var p = s.Presets[(s.Presets.FindIndex(delegate(Preset x) { return x.Name == s.Active; }) + 1) % s.Presets.Count];
-            headset.SetEq(p.Gains, null);
+            if (!pc) headset.SetEq(p.Gains, null);
             s.Active = p.Name; s.Current = (double[])p.Gains.Clone();
             try { s.Save(); } catch (IOException) { }
-            icon.ShowBalloonTip(1500, "Sound: " + p.Name, "Cloud III S", ToolTipIcon.None);
+            if (pc) Render();
+            icon.ShowBalloonTip(1500, "Sound: " + p.Name, title, ToolTipIcon.None);
         }
 
         protected override void SetVisibleCore(bool v) { base.SetVisibleCore(false); }
 
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == 0x219 && !headset.State.Dongle) headset.Refresh();
+            if (m.Msg == 0x219 && !headset.State.Dongle) { headset.Refresh(); usb.Stop(); usb.Start(); }
             if (m.Msg == 0x312) { if (m.WParam.ToInt32() == 1) ToggleMute(); else NextSound(); }
             base.WndProc(ref m);
         }
@@ -154,19 +176,23 @@ namespace Headroom
             if (asked)
             {
                 // The headset must be the default before the engine takes over, and again before switching away from it.
-                if (!s.Linked) Guard(delegate { engine.Apply(Fresh(), false); });
-                Guard(delegate { switcher.Update(s.Linked, Fresh().AutoSwitch); });
-                if (s.Linked) Guard(delegate { engine.Apply(Fresh(), true); });
+                bool ready = false; Guard(delegate { ready = Endpoint.Ready(s); });
+                if (!ready) Guard(delegate { engine.Apply(Fresh(), false, null); });
+                Guard(delegate { switcher.Update(ready, Fresh().AutoSwitch); });
+                if (ready) Guard(delegate { engine.Apply(Fresh(), true, Curve()); });
+                Guard(Watch);
+                Guard(delegate { var e = Endpoint.Find(false); title = s.Model != null ? s.Model.Name : e != null ? e.Short : "Headset"; });
             }
             int? b = s.Linked ? s.Battery : null;
             bool charging = s.Charging == 1, muted = s.MicMuted == true;
-            icon.Text = b == null ? "Cloud III S: not connected" : "Cloud III S: " + b + "%" + (charging ? ", charging" : "") + (muted ? ", mic muted" : "");
+            string tip = title + (b != null ? ": " + b + "%" + (charging ? ", charging" : "") + (muted ? ", mic muted" : "") : s.Dongle && !s.Linked ? ": not connected" : "");
+            icon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip; // Windows allows no more
             mute.Enabled = s.MicMuted != null; mute.Checked = muted;
             string label = b == null ? "–" : b >= 100 ? "F" : b.ToString();
             string key = label + (b <= 15) + muted;
             if (key != shown) { shown = key; Draw(label, b <= 15, muted); }
             if (b > 20 || charging) warned = false;
-            if (b <= 15 && !charging && !warned) { warned = true; icon.ShowBalloonTip(5000, "Headset battery low", "Your Cloud III S is at " + b + "%.", ToolTipIcon.None); }
+            if (b <= 15 && !charging && !warned) { warned = true; icon.ShowBalloonTip(5000, "Headset battery low", "Your " + title + " is at " + b + "%.", ToolTipIcon.None); }
         }
 
         void Draw(string text, bool low, bool muted)
@@ -194,5 +220,59 @@ namespace Headroom
         [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
         [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr w, int id, uint mods, uint key);
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr w, int id);
+    }
+
+    // Runs as a separate process while the helper carries your sound. If the helper crashes, Windows would keep
+    // sending sound to a device nobody reads, so this puts the real headset back and starts the helper again.
+    public static class Guardian
+    {
+        public static void Run(string pid)
+        {
+            if (Wait(pid)) Process.Start(Assembly.GetEntryAssembly().Location, "--tray");
+        }
+
+        // Returns true when the helper crashed and should be started again.
+        public static bool Wait(string pid)
+        {
+            int id, code; if (!int.TryParse(pid, out id)) return false;
+            var began = Stopwatch.StartNew();
+            try { using (var p = Process.GetProcessById(id)) { var keep = p.Handle; p.WaitForExit(); code = p.ExitCode; } }
+            catch (ArgumentException) { code = -1; } // already gone
+            if (code == 0) return false; // closed properly, and tidied up by itself
+            var s = new Settings(Settings.DefaultFolder); s.UseDevices();
+            Restore();
+            // 1 means someone ended it in Task Manager. After a crash within seconds, don't get stuck in a loop.
+            return code != 1 && began.Elapsed.TotalSeconds > 20;
+        }
+
+        public static void Restore()
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                try { Virtual.Release(true); Virtual.Release(false); return; }
+                catch (COMException) { Thread.Sleep(500); }
+                catch (InvalidCastException) { return; }
+            }
+        }
+    }
+
+    // Takes Headroom off the PC, apart from the program file itself, which Windows won't delete while it runs.
+    public static class Removal
+    {
+        public static void Run(string folder)
+        {
+            TrayIcon.SetEnabled(false);
+            for (int i = 0; i < 50 && TrayIcon.Running; i++) Thread.Sleep(100);
+            Guardian.Restore();
+            DeleteFiles(folder);
+        }
+
+        // Only ever deletes the files Headroom makes.
+        public static void DeleteFiles(string folder)
+        {
+            if (!Directory.Exists(folder)) return;
+            foreach (string f in new[] { "settings.txt", "settings.txt.new", "speakers.txt", "microphone.txt" }) File.Delete(Path.Combine(folder, f));
+            if (Directory.GetFileSystemEntries(folder).Length == 0) Directory.Delete(folder);
+        }
     }
 }

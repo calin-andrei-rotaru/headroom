@@ -19,6 +19,10 @@ namespace Headroom
     {
         public readonly List<Game> Games = new List<Game>();
         public bool AutoSwitch, OwnSurround;
+        public string Output, Microphone; // chosen devices; null = find a HyperX headset
+        public bool EqOnPc;               // shape the sound on the PC even if the headset could do it
+        public bool EqAllowed;            // the user knows that the headset's old curve gets replaced
+        public bool EqOff;                // playing flat for a moment, to compare
         public double Width = 0.5, Distance = 0.3; // Headroom surround, 0 to 1
         public MicOptions Mic = new MicOptions();
         public int MuteKey, SoundKey; // see Shortcut; 0 = none
@@ -47,6 +51,18 @@ namespace Headroom
             Folder = folder;
             if (File.Exists(file)) Load();
             else foreach (var p in Ngenuity.Import()) Add(p);
+            if (Current != null) EqAllowed = true; // saved by a version that had already replaced it
+        }
+
+        public void UseDevices() { Endpoint.PickedOutput = Output; Endpoint.PickedMic = Microphone; }
+
+        // Headsets without their own equaliser get one on the PC.
+        public bool ShapeOnPc(Model m) { return EqOnPc || m == null || !m.HasEq; }
+
+        // What the PC should apply, or null for nothing.
+        public double[] PcCurve(Model m)
+        {
+            return EqOff || Current == null || !ShapeOnPc(m) || Array.TrueForAll(Current, delegate(double g) { return g == 0; }) ? null : Current;
         }
 
         public static string DefaultFolder
@@ -80,6 +96,11 @@ namespace Headroom
             if (Current != null) s.AppendLine("current|" + Join(Current));
             foreach (var p in Presets) if (!p.BuiltIn) s.AppendLine("preset|" + p.Name + "|" + Join(p.Gains));
             if (AutoSwitch) s.AppendLine("autoswitch");
+            if (EqOnPc) s.AppendLine("eqonpc");
+            if (EqAllowed) s.AppendLine("eqallowed");
+            if (EqOff) s.AppendLine("eqoff");
+            if (Output != null) s.AppendLine("output|" + Output);
+            if (Microphone != null) s.AppendLine("microphone|" + Microphone);
             s.AppendLine("mic|" + Mic.Save());
             s.AppendLine(string.Format(CultureInfo.InvariantCulture, "surround|{0}|{1:0.##}|{2:0.##}", OwnSurround ? 1 : 0, Width, Distance));
             s.AppendLine("keys|" + MuteKey + "|" + SoundKey);
@@ -102,6 +123,11 @@ namespace Headroom
                 else if (f[0] == "mic" && f.Length == 2) Mic = MicOptions.Load(f[1]);
                 else if (f[0] == "surround" && f.Length == 4) { OwnSurround = f[1] == "1"; Width = Unit(f[2], 0.5); Distance = Unit(f[3], 0.3); }
                 else if (f[0] == "autoswitch") AutoSwitch = true;
+                else if (f[0] == "eqonpc") EqOnPc = true;
+                else if (f[0] == "eqallowed") EqAllowed = true;
+                else if (f[0] == "eqoff") EqOff = true;
+                else if (f[0] == "output" && f.Length == 2) Output = f[1];
+                else if (f[0] == "microphone" && f.Length == 2) Microphone = f[1];
                 else if (f[0] == "keys" && f.Length == 3) { int.TryParse(f[1], out MuteKey); int.TryParse(f[2], out SoundKey); }
                 else if (f[0] == "game" && f.Length == 4 && f[1] != "") Games.Add(new Game { Exe = f[1], Sound = f[2] == "" ? null : f[2], Surround = f[3] == "" ? null : f[3] });
             }
@@ -135,12 +161,48 @@ namespace Headroom
     {
         static readonly string[] Stock = { "Bass Boost", "Bass Cut", "Treble Boost", "Treble Cut", "Balanced", "Gaming", "VoiceChat", "High Boost", "Mid Boost", "Low Boost" };
 
+        // The sound last selected in NGENUITY, which is most likely what the headset plays now. Null if unknown.
+        public static Preset Selected()
+        {
+            try { string f = File_(); return File.Exists(f) ? Selected(Parse(File.ReadAllText(f))) : null; }
+            catch (Exception) { return null; }
+        }
+
+        public static Preset Selected(object root)
+        {
+            var guids = new List<string>(); Find(root, "SelectedOutputEqualizerPresetGuid", guids);
+            foreach (string g in guids) { var p = ByGuid(root, g); if (p != null) return p; }
+            return null;
+        }
+
+        static void Find(object o, string key, List<string> found)
+        {
+            var list = o as object[]; if (list != null) { foreach (object x in list) Find(x, key, found); return; }
+            var d = o as Dictionary<string, object>; if (d == null) return;
+            foreach (var p in d) if (p.Key == key && p.Value is string) found.Add((string)p.Value); else Find(p.Value, key, found);
+        }
+
+        static Preset ByGuid(object o, string guid)
+        {
+            var list = o as object[]; if (list != null) { foreach (object x in list) { var p = ByGuid(x, guid); if (p != null) return p; } return null; }
+            var d = o as Dictionary<string, object>; if (d == null) return null;
+            object id, name, sets;
+            if (d.TryGetValue("Guid", out id) && id as string == guid && d.TryGetValue("Name", out name) && d.TryGetValue("BandsCollection", out sets))
+            {
+                var found = new List<Preset>(); Take(name as string, sets as object[], found, true); return found.Count == 0 ? null : found[0];
+            }
+            foreach (object x in d.Values) { var p = ByGuid(x, guid); if (p != null) return p; }
+            return null;
+        }
+
+        static string File_() { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"NGENUITY\preferences.json"); }
+
         public static List<Preset> Import()
         {
             var found = new List<Preset>();
             try
             {
-                string f = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"NGENUITY\preferences.json");
+                string f = File_();
                 if (File.Exists(f)) Walk(Parse(File.ReadAllText(f)), found);
             }
             catch (Exception) { found.Clear(); } // a changed file format just means nothing to import
@@ -165,9 +227,9 @@ namespace Headroom
             foreach (object x in d.Values) Walk(x, found);
         }
 
-        static void Take(string name, object[] sets, List<Preset> found)
+        static void Take(string name, object[] sets, List<Preset> found, bool stock = false)
         {
-            if (name == null || Array.IndexOf(Stock, name) >= 0 || sets == null || sets.Length == 0) return;
+            if (name == null || !stock && Array.IndexOf(Stock, name) >= 0 || sets == null || sets.Length == 0) return;
             if (found.Exists(delegate(Preset p) { return p.Name == name; })) return;
             var bands = sets[0] as object[];
             if (bands == null || bands.Length != 10) return;

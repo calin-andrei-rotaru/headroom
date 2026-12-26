@@ -6,7 +6,7 @@ using System.Windows;
 
 [assembly: System.Reflection.AssemblyTitle("Headroom")]
 [assembly: System.Reflection.AssemblyProduct("Headroom")]
-[assembly: System.Reflection.AssemblyVersion("0.9.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.10.0.0")]
 
 namespace Headroom
 {
@@ -15,6 +15,7 @@ namespace Headroom
         [STAThread]
         static int Main(string[] args)
         {
+            if (args.Length == 2 && args[0] == "--guard") { Guardian.Run(args[1]); return 0; }
             if (Array.IndexOf(args, "--tray") >= 0) { TrayIcon.Run(); return 0; }
             bool first;
             using (var one = new Mutex(true, "Local\\Headroom.Window", out first))

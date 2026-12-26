@@ -9,9 +9,22 @@ namespace Headroom
 {
     // NGENUITY's virtual audio device, which carries processed sound to and from other apps.
     // It works on its own; NGENUITY doesn't have to run.
+    // Surround uses the output that NGENUITY installs. The microphone uses VB-CABLE, because HyperX's virtual
+    // microphone adds hiss on purpose whenever NGENUITY isn't connected to it.
     public static class Virtual
     {
-        public static bool Installed { get { return Endpoint.Named(false, "NGENUITY - Microphone Mix", false) != null && Endpoint.Named(false, "NGENUITY - 8 Channel", false) != null; } }
+        const string sink = "NGENUITY - 8 Channel", old = "NGENUITY - Microphone (";
+        public static string CableIn = "CABLE Input (", CableOut = "CABLE Output (";
+        // Remembers which defaults we changed, so that your own use of VB-CABLE is left alone.
+        public static string Marker = Path.Combine(Settings.DefaultFolder, "microphone.txt");
+
+        public static bool Installed { get { return Endpoint.Named(false, sink, false) != null; } }
+        public static bool HasCable { get { return MicInput != null && MicOutput != null; } }
+        public static bool Is(string name)
+        {
+            foreach (string s in new[] { "NGENUITY", "CABLE In", "CABLE Out" }) if (name.StartsWith(s, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
 
         // NGENUITY's own engine uses the same device, so leave it alone while that runs.
         public static bool Busy
@@ -19,24 +32,34 @@ namespace Headroom
             get { var p = Process.GetProcessesByName("hxn-srv-audio-engine"); foreach (var x in p) x.Dispose(); return p.Length > 0; }
         }
 
-        public static Endpoint MicInput { get { return Endpoint.Named(false, "NGENUITY - Microphone Mix"); } }
-        public static Endpoint MicOutput { get { return Endpoint.Named(true, "NGENUITY - Microphone ("); } }
-        public static Endpoint Surround { get { return Endpoint.Named(false, "NGENUITY - 8 Channel"); } }
+        public static Endpoint MicInput { get { return On(false, CableIn); } }
+        public static Endpoint MicOutput { get { return On(true, CableOut); } }
+        public static Endpoint Surround { get { return Endpoint.Named(false, sink); } }
+        static Endpoint On(bool microphone, string name) { var e = Endpoint.Named(microphone, name, false); return e == null || e.Disabled ? null : e; }
 
-        // If the helper stopped unexpectedly, puts the real headset back so sound isn't sent nowhere.
+        // Puts the real headset back, so sound isn't sent nowhere if the helper stopped unexpectedly.
         public static void Release(bool microphone)
         {
-            if (Busy || Endpoint.Named(microphone, microphone ? "NGENUITY - Microphone (" : "NGENUITY - 8 Channel", false) == null) return;
-            var v = Endpoint.Named(microphone, microphone ? "NGENUITY - Microphone (" : "NGENUITY - 8 Channel", false); var real = Endpoint.Find(microphone);
-            if (real == null) return;
-            for (int role = 0; role < 3; role++) if (Endpoint.DefaultId(role, microphone) == v.Id) Endpoint.MakeDefault(real.Id, role);
+            if (!microphone) { if (!Busy) Back(false, sink, "012"); return; }
+            if (!Busy) Back(true, old, "012"); // chosen by Headroom 0.9
+            if (File.Exists(Marker) && Back(true, CableOut, File.ReadAllText(Marker))) File.Delete(Marker);
+        }
+
+        static bool Back(bool microphone, string name, string roles)
+        {
+            var v = Endpoint.Named(microphone, name, false); if (v == null) return true;
+            var real = Endpoint.Find(microphone); if (real == null) return false;
+            for (int role = 0; role < 3; role++) if (roles.IndexOf((char)('0' + role)) >= 0 && Endpoint.DefaultId(role, microphone) == v.Id) Endpoint.MakeDefault(real.Id, role);
+            return true;
         }
 
         public static void Take(bool microphone)
         {
             var v = microphone ? MicOutput : Surround; var real = Endpoint.Find(microphone);
             if (v == null || real == null) return;
-            for (int role = 0; role < 3; role++) if (Endpoint.DefaultId(role, microphone) == real.Id) Endpoint.MakeDefault(v.Id, role);
+            string roles = ""; for (int role = 0; role < 3; role++) if (Endpoint.DefaultId(role, microphone) == real.Id) roles += role;
+            if (microphone && roles != "") { Directory.CreateDirectory(Path.GetDirectoryName(Marker)); File.WriteAllText(Marker, (File.Exists(Marker) ? File.ReadAllText(Marker) : "") + roles); }
+            foreach (char role in roles) Endpoint.MakeDefault(v.Id, role - '0');
         }
     }
 
@@ -77,6 +100,8 @@ namespace Headroom
         }
 
         public int Space { get { int used; Check(client.GetCurrentPadding(out used)); return size - used; } }
+        // Frames to write so that no more than this many wait to be played
+        public int Room(int queue) { int used; Check(client.GetCurrentPadding(out used)); return Math.Max(0, Math.Min(size, queue) - used); }
 
         public void Write(float[] buf, int frames)
         {
@@ -99,9 +124,10 @@ namespace Headroom
     // Joins two devices whose clocks run at slightly different speeds, by stretching the sound by up to 0.5%.
     public sealed class ClockBridge
     {
-        readonly float[] ring; readonly int channels, frames, target; long written; double read, average; bool filling = true;
+        readonly float[] ring; readonly int channels, frames; int target; long written; double read, average; bool filling = true;
         public ClockBridge(int channelCount, int targetFrames) { channels = channelCount; target = targetFrames; frames = 16384; ring = new float[frames * channels]; average = target; }
         public int Dropouts;
+        public int Target { get { return target; } }
 
         public void Write(float[] frame) // one frame
         {
@@ -115,10 +141,10 @@ namespace Headroom
             double have = written - read; int o = 0;
             if (filling && have >= target + count) { filling = false; read = written - target - count; average = target; have = written - read; }
             average += (have - count - average) * 0.02;
-            double step = 1 + Math.Max(-0.005, Math.Min(0.005, (average - target) / target * 0.01));
+            double step = 1 + Math.Max(-0.005, Math.Min(0.005, (average - target) * 0.000014)); // gentle, so the pitch never wavers
             for (int i = 0; i < count; i++)
             {
-                if (filling || written - read < 4) { if (!filling) { filling = true; Dropouts++; } for (int c = 0; c < channels; c++) output[o++] = 0; continue; }
+                if (filling || written - read < 4) { if (!filling) { filling = true; Dropouts++; target = Math.Min(target + 240, 1440); /* this PC needs a bigger cushion */ } for (int c = 0; c < channels; c++) output[o++] = 0; continue; }
                 long whole = (long)read; float f = (float)(read - whole);
                 for (int c = 0; c < channels; c++)
                 {
@@ -137,6 +163,7 @@ namespace Headroom
         public delegate void Processor(float[] input, int at, float[] output);
         readonly string from, to; readonly bool loopback; readonly int inCh, outCh; readonly Processor process; readonly Thread thread;
         volatile bool stop; public volatile string Problem; public int Dropouts;
+        public static int Cushion = 480, Queue = 720; // frames kept between the devices, and waiting to be played
 
         public Pipe(string source, bool isLoopback, int inputChannels, string destination, int outputChannels, Processor p)
         {
@@ -158,10 +185,11 @@ namespace Headroom
 
         void Run()
         {
+            int cushion = Cushion;
             using (var cap = new AudioStream(from, inCh, false, loopback))
             using (var ren = new AudioStream(to, outCh, true, false))
             {
-                var bridge = new ClockBridge(outCh, 720); // 15 ms
+                var bridge = new ClockBridge(outCh, cushion);
                 float[] input = new float[4800 * inCh], one = new float[outCh], output = new float[4800 * outCh];
                 bool playing = false; var quiet = Stopwatch.StartNew();
                 cap.Start();
@@ -178,9 +206,9 @@ namespace Headroom
                         if (!playing) { playing = true; ren.Start(); }
                     }
                     if (!playing) continue;
-                    if (quiet.ElapsedMilliseconds > 3000) { playing = false; ren.Stop(); bridge = new ClockBridge(outCh, 720); continue; }
-                    int space = Math.Min(ren.Space, output.Length / outCh);
-                    if (space > 0) { bridge.Read(output, space); ren.Write(output, space); Dropouts = bridge.Dropouts; }
+                    if (quiet.ElapsedMilliseconds > 3000) { playing = false; ren.Stop(); bridge = new ClockBridge(outCh, cushion); continue; }
+                    int space = Math.Min(ren.Room(Queue), output.Length / outCh);
+                    if (space > 0) { bridge.Read(output, space); ren.Write(output, space); cushion = bridge.Target; Dropouts = bridge.Dropouts; }
                 }
             }
         }
@@ -193,33 +221,40 @@ namespace Headroom
     // Lives in the helper. Starts each pipe only while it's needed and keeps Windows' default devices in step.
     public sealed class Engine : IDisposable
     {
-        Pipe micPipe, surroundPipe; MicChain chain; Virtualizer room; Endpoint sink, headset; string micSave; double lastSink = -1; bool lastMute;
-        bool micWanted, surroundWanted, linkedNow; readonly Stopwatch age = Stopwatch.StartNew(); long settled;
+        Pipe micPipe, surroundPipe; MicChain chain; Virtualizer room; PcEq eq; bool wide; Endpoint sink, headset; string micSave, output; double lastSink = -1; bool lastMute;
+        bool micWanted, surroundWanted, linkedNow; double[] curveNow;
+        public bool Active { get { return micWanted || surroundWanted; } } // true while Windows sends sound through the virtual device
+        readonly Stopwatch age = Stopwatch.StartNew(); long settled;
 
         // Call when the headset turns on or off, or a setting changes.
-        public void Apply(Settings s, bool linked)
+        // curve: the equaliser to apply on the PC, or null.
+        public void Apply(Settings s, bool linked, double[] curve)
         {
-            linkedNow = linked; bool free = !Virtual.Busy;
-            bool mic = free && s.Mic.Any && linked && Virtual.MicOutput != null && Endpoint.Find(true) != null;
+            linkedNow = linked; curveNow = curve; bool free = !Virtual.Busy;
+            bool mic = s.Mic.Any && linked && Virtual.HasCable && Endpoint.Find(true) != null;
             if (mic && micSave != s.Mic.Save()) { micSave = s.Mic.Save(); StopMic(); }
             if (mic && !micWanted) Virtual.Take(true);
             if (!mic) { StopMic(); Virtual.Release(true); }
             micWanted = mic;
 
-            headset = Endpoint.Find(false); sink = free && s.OwnSurround && linked ? Virtual.Surround : null;
+            headset = Endpoint.Find(false); sink = free && (s.OwnSurround || curve != null) && linked ? Virtual.Surround : null;
             bool sur = sink != null && headset != null;
             if (sur)
             {
                 Virtual.Take(false);
                 if (room == null) room = new Virtualizer(s.Width, s.Distance); else room.Set(s.Width, s.Distance);
+                bool flat = curve == null; if (flat) eq = null; else if (eq == null) eq = new PcEq(curve); else eq.Set(curve);
+                if (surroundPipe != null && (wide != !s.OwnSurround || output != headset.Id)) { surroundPipe.Dispose(); surroundPipe = null; }
                 if (surroundPipe == null)
                 {
                     sink.Level = headset.Level; sink.Muted = headset.Muted; lastSink = -1;
-                    var v = room;
-                    surroundPipe = new Pipe(sink.Id, true, 8, headset.Id, 2, delegate(float[] x, int at, float[] y) { v.Run(x, at, out y[0], out y[1]); });
+                    var v = room; wide = !s.OwnSurround; output = headset.Id;
+                    // With another surround format, all eight channels go on to Windows so that it still works.
+                    surroundPipe = wide ? new Pipe(sink.Id, true, 8, headset.Id, 8, delegate(float[] x, int at, float[] y) { var e = eq; if (e != null) e.Run(x, at, y, 8); else Array.Copy(x, at, y, 0, 8); })
+                        : new Pipe(sink.Id, true, 8, headset.Id, 2, delegate(float[] x, int at, float[] y) { v.Run(x, at, out y[0], out y[1]); var e = eq; if (e != null) e.Run(y, 0, y, 2); });
                 }
             }
-            else { if (surroundPipe != null) { surroundPipe.Dispose(); surroundPipe = null; room = null; } Virtual.Release(false); }
+            else { if (surroundPipe != null) { surroundPipe.Dispose(); surroundPipe = null; room = null; eq = null; } Virtual.Release(false); }
             surroundWanted = sur;
         }
 
@@ -229,7 +264,7 @@ namespace Headroom
             // NGENUITY leaves a task that switches the virtual device off shortly after sign-in. Win it back.
             if ((micWanted || surroundWanted) && age.ElapsedMilliseconds - settled > 5000 && (age.Elapsed.TotalMinutes < 2 || surroundPipe != null && surroundPipe.Problem != null))
             {
-                settled = age.ElapsedMilliseconds; micWanted = false; Apply(s, linkedNow);
+                settled = age.ElapsedMilliseconds; micWanted = false; Apply(s, linkedNow, curveNow);
             }
             if (micWanted)
             {
@@ -238,7 +273,7 @@ namespace Headroom
                 if (used && micPipe == null)
                 {
                     var raw = Endpoint.Find(true); var into = Virtual.MicInput;
-                    if (raw == null || into == null) return;
+                    if (raw == null || into == null || Mixer.InUse(into.Id)) return; // another app is already using the cable
                     chain = new MicChain(s.Mic); var c = chain;
                     micPipe = new Pipe(raw.Id, false, 1, into.Id, 2, delegate(float[] x, int at, float[] y) { y[0] = y[1] = c.Run(x[at]); });
                 }
