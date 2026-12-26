@@ -198,33 +198,40 @@ namespace Headroom
     // Lives in the helper. Starts each pipe only while it's needed and keeps Windows' default devices in step.
     public sealed class Engine : IDisposable
     {
-        Pipe micPipe, surroundPipe; MicChain chain; Virtualizer room; Endpoint sink, headset; string micSave; double lastSink = -1; bool lastMute;
-        bool micWanted, surroundWanted, linkedNow; readonly Stopwatch age = Stopwatch.StartNew(); long settled;
+        Pipe micPipe, surroundPipe; MicChain chain; Virtualizer room; PcEq eq; bool wide; Endpoint sink, headset; string micSave, output; double lastSink = -1; bool lastMute;
+        bool micWanted, surroundWanted, linkedNow; double[] curveNow;
+        public bool Active { get { return micWanted || surroundWanted; } } // true while Windows sends sound through the virtual device
+        readonly Stopwatch age = Stopwatch.StartNew(); long settled;
 
         // Call when the headset turns on or off, or a setting changes.
-        public void Apply(Settings s, bool linked)
+        // curve: the equaliser to apply on the PC, or null.
+        public void Apply(Settings s, bool linked, double[] curve)
         {
-            linkedNow = linked; bool free = !Virtual.Busy;
+            linkedNow = linked; curveNow = curve; bool free = !Virtual.Busy;
             bool mic = free && s.Mic.Any && linked && Virtual.MicOutput != null && Endpoint.Find(true) != null;
             if (mic && micSave != s.Mic.Save()) { micSave = s.Mic.Save(); StopMic(); }
             if (mic && !micWanted) Virtual.Take(true);
             if (!mic) { StopMic(); Virtual.Release(true); }
             micWanted = mic;
 
-            headset = Endpoint.Find(false); sink = free && s.OwnSurround && linked ? Virtual.Surround : null;
+            headset = Endpoint.Find(false); sink = free && (s.OwnSurround || curve != null) && linked ? Virtual.Surround : null;
             bool sur = sink != null && headset != null;
             if (sur)
             {
                 Virtual.Take(false);
                 if (room == null) room = new Virtualizer(s.Width, s.Distance); else room.Set(s.Width, s.Distance);
+                bool flat = curve == null; if (flat) eq = null; else if (eq == null) eq = new PcEq(curve); else eq.Set(curve);
+                if (surroundPipe != null && (wide != !s.OwnSurround || output != headset.Id)) { surroundPipe.Dispose(); surroundPipe = null; }
                 if (surroundPipe == null)
                 {
                     sink.Level = headset.Level; sink.Muted = headset.Muted; lastSink = -1;
-                    var v = room;
-                    surroundPipe = new Pipe(sink.Id, true, 8, headset.Id, 2, delegate(float[] x, int at, float[] y) { v.Run(x, at, out y[0], out y[1]); });
+                    var v = room; wide = !s.OwnSurround; output = headset.Id;
+                    // With another surround format, all eight channels go on to Windows so that it still works.
+                    surroundPipe = wide ? new Pipe(sink.Id, true, 8, headset.Id, 8, delegate(float[] x, int at, float[] y) { var e = eq; if (e != null) e.Run(x, at, y, 8); else Array.Copy(x, at, y, 0, 8); })
+                        : new Pipe(sink.Id, true, 8, headset.Id, 2, delegate(float[] x, int at, float[] y) { v.Run(x, at, out y[0], out y[1]); var e = eq; if (e != null) e.Run(y, 0, y, 2); });
                 }
             }
-            else { if (surroundPipe != null) { surroundPipe.Dispose(); surroundPipe = null; room = null; } Virtual.Release(false); }
+            else { if (surroundPipe != null) { surroundPipe.Dispose(); surroundPipe = null; room = null; eq = null; } Virtual.Release(false); }
             surroundWanted = sur;
         }
 
@@ -234,7 +241,7 @@ namespace Headroom
             // NGENUITY leaves a task that switches the virtual device off shortly after sign-in. Win it back.
             if ((micWanted || surroundWanted) && age.ElapsedMilliseconds - settled > 5000 && (age.Elapsed.TotalMinutes < 2 || surroundPipe != null && surroundPipe.Problem != null))
             {
-                settled = age.ElapsedMilliseconds; micWanted = false; Apply(s, linkedNow);
+                settled = age.ElapsedMilliseconds; micWanted = false; Apply(s, linkedNow, curveNow);
             }
             if (micWanted)
             {

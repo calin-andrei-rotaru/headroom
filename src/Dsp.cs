@@ -110,4 +110,39 @@ namespace Headroom
             return x * limit;
         }
     }
+
+    // The ten-band equaliser for headsets that don't have one, on up to eight channels.
+    public sealed class PcEq
+    {
+        static readonly double[] hz = { 32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 };
+        readonly Biquad[,] bands = new Biquad[8, 10]; readonly bool[] used = new bool[10]; readonly int[] silent = new int[8];
+        float before = 1, limit = 1;
+        public PcEq(double[] gains) { for (int c = 0; c < 8; c++) for (int b = 0; b < 10; b++) bands[c, b] = new Biquad(); Set(gains); }
+        // Safe to call while sound is playing.
+        public void Set(double[] gains)
+        {
+            double most = 0;
+            for (int b = 0; b < 10; b++)
+            {
+                double g = Math.Max(-Protocol.MaxGain, Math.Min(Protocol.MaxGain, gains[b])); most = Math.Max(most, g);
+                for (int c = 0; c < 8; c++) bands[c, b].Peak(hz[b], 1.41, g);
+                used[b] |= g != 0;
+            }
+            before = (float)Math.Pow(10, -most / 40); // half the largest boost; the limiter catches the rest
+        }
+        public void Run(float[] x, int at, float[] y, int channels)
+        {
+            float peak = 0;
+            for (int c = 0; c < channels; c++)
+            {
+                float v = x[at + c]; if (v != 0) silent[c] = 0; else if (silent[c] > 9600) { y[c] = 0; continue; } else silent[c]++;
+                v *= before;
+                for (int b = 0; b < 10; b++) if (used[b]) v = bands[c, b].Run(v);
+                y[c] = v; peak = Math.Max(peak, Math.Abs(v));
+            }
+            float need = peak > 0.97f ? 0.97f / peak : 1;
+            limit = need < limit ? need : limit + (1 - limit) * 0.0005f;
+            for (int c = 0; c < channels; c++) y[c] *= limit;
+        }
+    }
 }

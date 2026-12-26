@@ -42,7 +42,28 @@ namespace Headroom
         }
         public void Event(byte type, byte v) { var e = new byte[64]; e[0] = 0x0D; e[1] = 2; e[2] = 3; e[4] = type; e[5] = v; outbox.Add(e); }
         public byte[] Read() { return outbox.Take(); }
+        public Model Model { get { return Model.All[0]; } }
         public void Dispose() { if (!Closed) { Closed = true; outbox.CompleteAdding(); } }
+    }
+
+    // Any other model: answers from a table of request -> reply, and remembers what it was told.
+    sealed class FakeModel : ITransport
+    {
+        public Model Model { get; private set; } public Headset Handle;
+        public readonly List<string> Written = new List<string>();
+        readonly Dictionary<string, string> answers = new Dictionary<string, string>(); readonly int show;
+        readonly BlockingCollection<byte[]> outbox = new BlockingCollection<byte[]>();
+        // Each pair is the start of a request and the full reply, in hex.
+        public FakeModel(Model m, int bytes, params string[] pairs) { Model = m; show = bytes; for (int i = 0; i < pairs.Length; i += 2) answers[pairs[i]] = pairs[i + 1]; }
+        public void Answer(string request, string reply) { lock (answers) answers[request] = reply; }
+        public void Write(byte[] p)
+        {
+            string key = BitConverter.ToString(p, 0, show).Replace("-", " "); lock (Written) Written.Add(key);
+            string a; lock (answers) if (answers.TryGetValue(key, out a)) Say(a);
+        }
+        public void Say(string hex) { var b = new byte[64]; string[] f = hex.Split(' '); for (int i = 0; i < f.Length; i++) b[i] = Convert.ToByte(f[i], 16); outbox.Add(b); }
+        public byte[] Read() { return outbox.Take(); }
+        public void Dispose() { outbox.CompleteAdding(); }
     }
 
     static class Tests
@@ -68,7 +89,7 @@ namespace Headroom
             if (a.Length > 0 && a[0] == "delay") return DelayTest();
             if (a.Length > 0 && a[0] == "engine") return EngineTest();
             string dir = Path.Combine(Path.GetTempPath(), "headroom-test-" + Guid.NewGuid().ToString("N"));
-            try { Packets(); Device(); Surround(); Presets(dir); Games(dir); if (a.Length > 0) Shots(a[0], dir); }
+            try { Packets(); Device(); Models(); Devices(); Equaliser(); Surround(); Presets(dir); Safety(dir); Games(dir); if (a.Length > 0) Shots(a[0], dir); }
             finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;
@@ -113,6 +134,69 @@ namespace Headroom
             plugged = false; f.Dispose(); Is(true, Until(delegate { return !h.State.Dongle; }), "unplugged");
             f = new FakeHeadset(); plugged = true; h.Refresh(); Is(true, Until(delegate { return h.State.Battery == 78; }), "plugged back in");
             h.Dispose();
+        }
+
+        static void Models()
+        {
+            Is("Cloud III S", Headroom.Model.From(@"\\?\hid#vid_03f0&pid_06be&mi_03#8").Name, "model from path"); Is(null, Headroom.Model.From(@"\\?\hid#vid_046d&pid_0ab5"), "other makes aren't touched");
+            var ids = new HashSet<int>(); foreach (var m in Headroom.Model.All) foreach (int id in m.Ids) Is(true, ids.Add(id), "one model per id " + id.ToString("X8"));
+            foreach (var m in Headroom.Model.All) { Is(true, m.Ask(Topic.Battery) != null, m.Name + " has a battery"); if (!m.Tested) Is(false, m.HasEq, "no unproven equaliser commands"); }
+
+            Model three = Headroom.Model.From("vid_03f0&pid_05b7"), two = Headroom.Model.From("vid_03f0&pid_0696"), old = Headroom.Model.From("vid_0951&pid_1718"), alpha = Headroom.Model.From("vid_03f0&pid_098d"), alpha2 = Headroom.Model.From("vid_03f0&pid_08be"), flight = Headroom.Model.From("vid_0951&pid_16c4");
+            // Cloud III Wireless
+            var f = new FakeModel(three, 3, "66 82 00", "66 82 01", "66 89 00", "66 89 01 00 3C", "66 8A 00", "66 8A 01", "66 86 00", "66 86 00", "66 84 00", "66 84 01", "66 85 00", "66 85 14");
+            Family(f, "Cloud III Wireless", 60, 1, 1200, true);
+            f.Answer("66 86 00", "66 86 01"); f.Handle.SetMicMute(true); Is(true, Until(delegate { return f.Handle.State.MicMuted == true; }), "mute reads back"); lock (f.Written) Is(true, f.Written.Contains("66 03 01"), "mute command");
+            f.Say("66 0D 01 00 19"); Is(true, Until(delegate { return f.Handle.State.Battery == 25; }), "battery event"); f.Say("66 0B 00"); Is(true, Until(delegate { return !f.Handle.State.Linked && f.Handle.State.Dongle; }), "switched off"); f.Handle.Dispose();
+            // Cloud II Wireless, HP and Kingston versions
+            f = new FakeModel(two, 5, "06 FF BB 01 00", "06 FF BB 01 01", "06 FF BB 02 00", "06 FF BB 02 00 0F A0 5A", "06 FF BB 03 00", "06 FF BB 03 00", "06 FF BB 05 00", "06 FF BB 05 01", "06 FF BB 06 00", "06 FF BB 06 00", "06 FF BB 07 00", "06 FF BB 07 0A");
+            Family(f, "Cloud II Wireless", 90, 0, 600, false); f.Answer("06 FF BB 07 00", "06 FF BB 07 1E"); f.Handle.SetAutoOff(1800); Is(true, Until(delegate { return f.Handle.State.AutoOff == 1800; }), "timer reads back"); lock (f.Written) Is(true, f.Written.Contains("06 FF BB 22 1E"), "timer in minutes"); f.Handle.Dispose();
+            const string k = "06 00 02 00 9A 00 00 68 4A 8E 0A 00 00 00 BB ";
+            f = new FakeModel(old, 17, k + "02 00", "0B 00 BB 02 00 0F 00 2D", k + "03 00", "0B 00 BB 03 01", k + "1A 00", "0B 00 BB 1A 14");
+            Family(f, "Cloud II Wireless", 45, 1, 1200, null); Is(false, old.Can(Topic.Mute), "no mute command on this one"); f.Say("0B 00 BB 08 01"); Is(true, Until(delegate { return f.Handle.State.MicMuted == true; }), "its mute button is noticed"); f.Handle.Dispose();
+            f = new FakeModel(alpha, 4, "21 BB 03 00", "21 BB 03 02", "21 BB 0B 00", "21 BB 0B 62", "21 BB 0C 00", "21 BB 0C 00", "21 BB 0A 00", "21 BB 0A 00", "21 BB 05 00", "21 BB 05 01", "21 BB 09 00", "21 BB 09 01", "21 BB 07 00", "21 BB 07 1E");
+            Family(f, "Cloud Alpha Wireless", 98, 0, 1800, true); Is(true, f.Handle.State.Prompts, "voice prompts"); f.Say("21 BB 24 01"); Is(true, Until(delegate { return !f.Handle.State.Linked; }), "switched off"); f.Handle.Dispose();
+            f = new FakeModel(alpha2, 2, "52 01", "53 01 01", "50 02", "51 02 47 01"); Family(f, "Cloud Alpha 2 Wireless", 71, 1, null, null); Is(false, alpha2.Can(Topic.AutoOff), "nothing is written to it"); f.Handle.Dispose();
+            f = new FakeModel(flight, 3, "21 FF 05", "21 FF 05 0E D8"); Family(f, "Cloud Flight", 55, 0, null, null); f.Handle.Dispose(); // 3800 mV
+            f = new FakeModel(flight, 3); var off = new Headset(delegate { return f; }); off.Refresh(); Is(true, Until(delegate { return off.State.Dongle; }), "dongle without an answer"); Thread.Sleep(1300); Is(false, off.State.Linked, "counts as switched off"); off.Dispose();
+        }
+
+        static void Family(FakeModel f, string name, int battery, int charging, int? timer, bool? sidetone)
+        {
+            var h = f.Handle = new Headset(delegate { return f; }); h.Refresh(); int last = -1;
+            Is(true, Until(delegate { int n; lock (f.Written) n = f.Written.Count; bool still = n == last && n > 0 && h.State.Battery != null; last = n; if (!still) Thread.Sleep(60); return still; }), name + " is read");
+            var s = h.State; Is(name, s.Model.Name, "name"); Is(true, s.Linked, name + " linked"); Is(battery, s.Battery, name + " battery"); Is(charging, s.Charging, name + " charging"); Is(timer, s.AutoOff, name + " timer"); Is(sidetone, s.Sidetone, name + " sidetone");
+            lock (f.Written) foreach (string w in f.Written) foreach (Topic t in Enum.GetValues(typeof(Topic))) { if (t == Topic.None) continue; byte[] set = f.Model.Set(t, 1); if (set != null) Is(false, w == BitConverter.ToString(set, 0, w.Split(' ').Length).Replace("-", " "), name + " isn't changed by connecting"); }
+        }
+
+        static void Devices()
+        {
+            Is(3, Endpoint.Score("Headphones (HyperX Cloud III S Wireless)", @"{1}.USB\VID_03F0&PID_02CC&MI_00\7"), "known dongle"); Is(2, Endpoint.Score("Headphones (HyperX Cloud III S)", @"{1}.BTHENUM\X"), "Bluetooth"); Is(2, Endpoint.Score("Speakers (HyperX Cloud Alpha S)", @"USB\VID_0951&PID_16ED"), "wired HyperX");
+            Is(0, Endpoint.Score("Microphone (HyperX QuadCast S)", @"USB\VID_03F0&PID_0F8B"), "a desk mic isn't a headset"); Is(0, Endpoint.Score("NGENUITY - Chat (HyperX Virtual Audio Device)", ""), "virtual device"); Is(0, Endpoint.Score("Speakers (Realtek)", ""), "speakers");
+            Is("Arctis 7", new Endpoint { Name = "Headphones (Arctis 7)" }.Short, "short name"); Is("Cloud", new Endpoint { Name = "Cloud" }.Short, "short name without brackets");
+        }
+
+        static double Level(PcEq e, double hz) { var x = new float[8]; var y = new float[8]; double sum = 0; for (int i = 0; i < 48000; i++) { x[0] = (float)(0.1 * Math.Sin(2 * Math.PI * hz * i / 48000)); e.Run(x, 0, y, 8); if (i >= 24000) sum += y[0] * y[0]; } return 10 * Math.Log10(sum / 24000 / 0.005); }
+        static void Equaliser()
+        {
+            var g = new double[10]; g[5] = 6; g[8] = -6; var e = new PcEq(g); // 1 kHz up, 8 kHz down; everything sits 3 dB lower to leave room
+            double mid = Level(e, 1000), high = Level(e, 8000), low = Level(e, 60);
+            Is(true, Math.Abs(mid - 3) < 0.5 && Math.Abs(high + 9) < 0.5 && Math.Abs(low + 3) < 0.5, "PC equaliser curve (" + mid.ToString("0.0") + ", " + high.ToString("0.0") + ", " + low.ToString("0.0") + " dB)");
+            var loud = new double[10]; for (int i = 0; i < 10; i++) loud[i] = 8; e.Set(loud); var x = new float[8]; var y = new float[8]; float peak = 0; var r = new Random(2);
+            for (int i = 0; i < 48000; i++) { for (int c = 0; c < 8; c++) x[c] = (float)(r.NextDouble() * 2 - 1); e.Run(x, 0, y, 8); foreach (float v in y) peak = Math.Max(peak, Math.Abs(v)); } Is(true, peak <= 0.971f, "PC equaliser never clips");
+        }
+
+        static void Safety(string dir)
+        {
+            var s = new Settings(Path.Combine(dir, "eq")); Model cloud = Headroom.Model.All[0], other = Headroom.Model.All[1];
+            Is(false, s.EqAllowed, "a new user is asked first"); Is(false, s.ShapeOnPc(cloud), "headset shapes its own sound"); Is(true, s.ShapeOnPc(other), "others use the PC"); Is(true, s.ShapeOnPc(null), "so do other brands");
+            Is(null, s.PcCurve(other), "nothing chosen, nothing applied"); s.Current = new double[10]; Is(null, s.PcCurve(other), "flat needs no work"); s.Current[2] = 3; Is(s.Current, s.PcCurve(other), "a curve is applied"); s.EqOff = true; Is(null, s.PcCurve(other), "comparing plays flat");
+            s.EqOnPc = true; s.EqOff = false; s.Output = "{0.0.0}.{abc}"; s.Microphone = "{0.0.1}.{def}"; s.Save(); var r = new Settings(s.Folder); Is(true, r.EqOnPc && !r.EqOff && r.EqAllowed, "choices are kept"); Is("{0.0.0}.{abc}{0.0.1}.{def}", r.Output + r.Microphone, "picked devices are kept");
+            var js = new System.Web.Script.Serialization.JavaScriptSerializer(); var bands = new List<string>(); for (int i = 0; i < 10; i++) bands.Add("{\"Gain\":" + i + ",\"Frequency\":" + (32 << i) + "}");
+            string one = "{\"Guid\":\"A\",\"Name\":\"Gaming\",\"BandsCollection\":[[" + string.Join(",", bands) + "]]}";
+            var found = Ngenuity.Selected(js.DeserializeObject("{\"P\":[" + one + "],\"C\":{\"SelectedOutputEqualizerPresetGuid\":\"A\"}}")); Is("Gaming", found == null ? null : found.Name, "NGENUITY's selected sound is found"); Is(9.0, found.Gains[9], "with its curve");
+            Is(null, Ngenuity.Selected(js.DeserializeObject("{\"P\":[" + one + "]}")), "nothing selected");
+            File.WriteAllText(Path.Combine(s.Folder, "speakers.txt"), ""); File.WriteAllText(Path.Combine(s.Folder, "mine.txt"), "keep"); Removal.DeleteFiles(s.Folder); Is(1, Directory.GetFiles(s.Folder).Length, "removal leaves files it didn't make"); File.Delete(Path.Combine(s.Folder, "mine.txt")); s.Save(); Removal.DeleteFiles(s.Folder); Is(false, Directory.Exists(s.Folder), "removal leaves nothing of its own");
         }
 
         static void Surround()
@@ -293,7 +377,7 @@ namespace Headroom
                 Endpoint.MakeDefault(sp.Id); Endpoint.MakeDefault(mi.Id);
                 using (var e = new Engine())
                 {
-                    e.Apply(s, true);
+                    e.Apply(s, true, null);
                     Is(vmic.Id, Endpoint.DefaultId(2, true), "calls use the clean mic"); Is(sink.Id, Endpoint.DefaultId(0), "sound goes through Headroom surround");
                     e.Tick(s); Is(false, Mixer.InUse(mi.Id), "real mic is left alone while nobody listens");
                     int at = 0; Later(delegate { Sound.Record(vmic.Id, 3, delegate { at++; }); });
@@ -302,7 +386,7 @@ namespace Headroom
                     sink.Level = 22; e.Tick(s); Is(22.0, Math.Round(sp.Level), "volume keys reach the headset");
                     var cpu = System.Diagnostics.Process.GetCurrentProcess(); var c0 = cpu.TotalProcessorTime; for (int i = 0; i < 12; i++) { Thread.Sleep(500); e.Tick(s); } cpu.Refresh();
                     Console.WriteLine("Idle with both switched on: " + ((cpu.TotalProcessorTime - c0).TotalSeconds / 6 * 100).ToString("0.0") + "% of a thread");
-                    e.Apply(s, false); Is(sp.Id, Endpoint.DefaultId(0), "headset off: sound handed back"); Is(mi.Id, Endpoint.DefaultId(0, true), "headset off: mic handed back");
+                    e.Apply(s, false, null); Is(sp.Id, Endpoint.DefaultId(0), "headset off: sound handed back"); Is(mi.Id, Endpoint.DefaultId(0, true), "headset off: mic handed back");
                 }
             }
             finally
@@ -367,7 +451,7 @@ namespace Headroom
             string me = System.Diagnostics.Process.GetCurrentProcess().ProcessName;
             var s = new Settings(Path.Combine(dir, "games")); s.Games.Add(new Game { Exe = me, Sound = "Footsteps" }); s.Current = s.Find("Warm bass").Gains;
             var w = new Window { Width = 200, Height = 80, Left = 0, Top = 0, WindowStyle = WindowStyle.ToolWindow, Title = "Headroom test" };
-            var g = new GameWatch(h, delegate { return s; });
+            var g = new GameWatch(delegate(double[] c) { h.SetEq(c ?? s.Current, null); }, delegate { return s; });
             lock (f.Written) f.Written.Clear();
             w.Show(); w.Activate();
             for (int i = 0; i < 40 && !g.Playing; i++) { w.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); Thread.Sleep(15); }

@@ -8,8 +8,6 @@ namespace Headroom
     // Event:    0D 02 03 00 [type] [value]
     public static class Protocol
     {
-        public const int Vid = 0x03F0;
-        public static readonly int[] Pids = { 0x02CC, 0x06BE };
         public const int UsagePage = 0x01C0, Usage = 0x0001;
         public const byte Command = 0x0C, Event = 0x0D;
 
