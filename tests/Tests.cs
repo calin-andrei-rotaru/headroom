@@ -90,7 +90,7 @@ namespace Headroom
             if (a.Length > 0 && a[0] == "blocks") return Blocks();
             if (a.Length > 0 && a[0] == "cable") return CableTone();
             if (a.Length > 0 && a[0] == "crash") return Crash();
-            if (a.Length > 0 && a[0] == "phase") return a.Length > 1 ? Phase(24, new[] { 0, 2 }) : Phase(3, new[] { 0, 1, 2, 0, 1, 2, 0, 1, 2 }); if (a.Length > 0 && a[0] == "arrive") return Arrive(); if (a.Length > 0 && a[0] == "opening") return Opening();
+            if (a.Length > 0 && a[0] == "phase") return a.Length > 1 && a[1] == "quick" ? Phase(4, new[] { 0, 2 }) : a.Length > 1 ? Phase(24, new[] { 0, 2 }) : Phase(3, new[] { 0, 1, 2, 0, 1, 2, 0, 1, 2 }); if (a.Length > 0 && a[0] == "arrive") return Arrive(); if (a.Length > 0 && a[0] == "opening") return Opening(); if (a.Length > 0 && a[0] == "ends") return Ends();
             if (a.Length > 0 && a[0] == "handover") return Handover();
             if (a.Length > 0 && a[0] == "delay") return DelayTest(a);
             if (a.Length > 0 && a[0] == "engine") { if (a.Length > 1) micOnly = true; return EngineTest(); }
@@ -308,10 +308,11 @@ namespace Headroom
         static void Later(Action a) { var t = new Thread(delegate() { try { a(); } catch (Exception e) { Console.WriteLine("  " + e.Message); } }); t.IsBackground = true; t.Start(); }
 
         // Milliseconds from writing a click to hearing it at the other end
-        static double Click(string to, string from, bool copy = true)
+        static double Click(string to, string from, bool copy = true, bool small = false, int pace = 0)
         {
-            using (var r = new AudioStream(to, 1, true, false)) using (var c = new AudioStream(from, 1, false, copy))
+            using (var r = new AudioStream(to, small ? 2 : 1, true, false, small)) using (var c = new AudioStream(from, 1, false, copy))
             {
+                if (small) return ClickSmall(r, c, from, pace); if (pace > 0) { c.Prepare(from, pace); c.Hurry(true); }
                 var quiet = new float[4800]; var click = new float[480]; for (int i = 0; i < 480; i++) click[i] = (float)Math.Sin(i * 0.2) * 0.5f;
                 var buf = new float[9600]; var sum = 0.0; int heard = 0;
                 r.Start(); c.Start(); var w = System.Diagnostics.Stopwatch.StartNew(); double sent = -1; int next = 1500;
@@ -325,6 +326,31 @@ namespace Headroom
                 }
                 return heard == 0 ? -1 : sum / heard;
             }
+        }
+
+        // The same with 8 ms queued in small blocks, as Headroom does. pace: a silent second listener asks the far end for this block size.
+        static double ClickSmall(AudioStream r, AudioStream c, string from, int pace)
+        {
+            if (pace > 0) { c.Prepare(from, pace); c.Hurry(true); }
+            var buf = new float[9600]; double sum = 0, sent = -1; int heard = 0, next = 1200, left = 0; r.Start(); c.Start(); var w = System.Diagnostics.Stopwatch.StartNew();
+            while (w.ElapsedMilliseconds < 4000 && heard < 6)
+            {
+                r.Ready.WaitOne(50); int n, used;
+                while ((n = c.Read(ref buf)) > 0) for (int i = 0; i < n; i++) if (sent >= 0 && Math.Abs(buf[i]) > 0.1) { sum += w.Elapsed.TotalMilliseconds - sent; heard++; sent = -1; next = (int)w.ElapsedMilliseconds + 300; }
+                int room = r.Room(384, out used); if (room == 0) continue; var y = new float[room * 2];
+                if (sent < 0 && w.ElapsedMilliseconds > next) { sent = w.Elapsed.TotalMilliseconds; left = 480; }
+                for (int i = 0; i < room && left > 0; i++, left--) y[i * 2] = y[i * 2 + 1] = (float)Math.Sin(left * 0.2) * 0.5f; r.Write(y, room);
+            }
+            return heard == 0 ? -1 : sum / heard;
+        }
+
+        // Delay through the cable for small and normal blocks at either end. Another app always listens in normal blocks.
+        static int Ends()
+        {
+            StandIn(); var into = Virtual.MicInput; var far = Virtual.MicOutput;
+            for (int round = 0; round < 3; round++) foreach (bool small in new[] { false, true }) foreach (int pace in new[] { 0, 144, 240 })
+                Console.WriteLine("in " + (small ? "small " : "normal") + ", far end " + (pace == 0 ? "normal" : "asked for " + pace / 48.0 + " ms") + ": " + Click(into.Id, far.Id, false, small, pace).ToString("0") + " ms");
+            return 0;
         }
 
         // The block sizes each device allows. Opens nothing.
