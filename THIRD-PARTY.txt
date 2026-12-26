@@ -1,3 +1,11 @@
+VB-CABLE (www.vb-cable.com), by VB-Audio / Vincent Burel
+third-party/VBCABLE_Driver_Pack46.zip is VB-Audio's package, unchanged. It is NOT covered by Headroom's MIT licence:
+it is copyrighted, and its own licence is in the readme.txt inside. VB-CABLE is donationware, all participations are
+welcome: https://vb-audio.com/Cable/. Included under https://vb-audio.com/Services/licensing.htm. Companies and other
+organisations that deploy it need licences from VB-Audio.
+
+------------------------------------------------------------------------
+
 RNNoise v0.1.1 (https://github.com/xiph/rnnoise)
 src/Rnn.cs is a C# port of its processing, and src/rnnoise.bin holds its trained model.
 

@@ -1,6 +1,6 @@
 # Headroom
 
-A small, free Windows app for **HyperX wireless headsets**. It covers most of what NGENUITY does in one file of about 260 KB, and its sound tools also work with headsets from other brands.
+A small, free Windows app for **HyperX wireless headsets**. It covers most of what NGENUITY does in one file of about 1.6 MB, and its sound tools also work with headsets from other brands.
 
 **[Download Headroom.exe](https://github.com/calin-andrei-rotaru/headroom/releases/latest/download/Headroom.exe)** · [All releases](https://github.com/calin-andrei-rotaru/headroom/releases) · [Report a problem](https://github.com/calin-andrei-rotaru/headroom/issues)
 
@@ -13,6 +13,7 @@ A small, free Windows app for **HyperX wireless headsets**. It covers most of wh
 - **Surround:** switch between DTS Headphone:X, Dolby Atmos and Windows Sonic, or use Headroom's own surround with width and distance controls.
 - **Microphone:** AI noise removal (RNNoise), rumble cut, loudness levelling, softer S sounds and extra clarity.
 - **Apps and games:** app volumes, game and chat balance, and a different sound for each game.
+- **Minimise to the tray:** an optional icon by the clock, with mic mute in its menu.
 - **Optional helper:** battery icon by the clock, keyboard shortcuts, and switching to the headset when it turns on.
 
 | Sound | Surround |
@@ -46,19 +47,19 @@ Some features need a virtual audio device:
 
 | Feature | Needs |
 |---|---|
-| Voice clean-up | [VB-CABLE](https://vb-audio.com/Cable/), a free download from VB-Audio. Then choose **CABLE Output** as the input in Discord or your game. |
+| Voice clean-up | [VB-CABLE](https://vb-audio.com/Cable/) by VB-Audio, which is included. On the Microphone page, choose **Set up clean microphone**, allow it in Windows and restart if asked. Then choose **CABLE Output** as the input in Discord or your game. |
 | Headroom surround and the PC equaliser | [NGENUITY](https://hyperx.com/pages/ngenuity) version 3, installed but closed |
 
 **DTS and Dolby** need their own apps and may need a licence: [DTS Sound Unbound](https://apps.microsoft.com/detail/9pj0nkl8mcsj), [Dolby Access](https://apps.microsoft.com/detail/9n0866fs04w8).
 
 ## Good to know
 
-- **Coming from 0.9?** Voice clean-up used HyperX's virtual microphone, which adds a constant hiss unless NGENUITY is running. That's why it now needs VB-CABLE. That route is new and hasn't been tried with VB-CABLE itself yet.
+- **Coming from 0.9?** Voice clean-up used HyperX's virtual microphone, which adds a constant hiss unless NGENUITY is running. That's why it now uses VB-CABLE.
 - Over Bluetooth, a headset only carries sound. Battery and headset settings need the USB dongle.
 - Headroom asks before it first replaces the equaliser curve on a Cloud III S, because the old one can't be read back. It keeps a copy of the last sound you selected in NGENUITY, or your PC can shape the sound instead.
-- Voice clean-up adds about 55 ms of delay. Headroom surround and the PC equaliser add about 35 ms. For competitive shooters, use DTS with the equaliser on the headset.
+- With voice clean-up, others hear you about a tenth of a second later, mostly because of VB-CABLE. It doesn't delay your game sound. Headroom surround and the PC equaliser add about 35 ms. For competitive shooters, use DTS with the equaliser on the headset.
 - If the helper crashes, your sound goes back to the headset by itself and the helper restarts.
-- To remove Headroom, use **Remove from this PC** in Settings, then delete `Headroom.exe`.
+- To remove Headroom, use **Remove from this PC** in Settings, then delete `Headroom.exe`. If Headroom installed VB-CABLE, it asks whether to remove that too.
 
 ## Build it yourself
 
@@ -73,5 +74,7 @@ Add `-Test` to run the tests against simulated headsets, or `-Bench` to measure 
 ## Credits
 
 Headset commands were worked out with help from [cloud3s-web-control](https://github.com/Tomlacko/cloud3s-web-control) and hardware reports from [HeadsetControl](https://github.com/Sapd/HeadsetControl), then checked against NGENUITY. Other models follow [HyperHeadset](https://github.com/LennardKittner/HyperHeadset) and HeadsetControl. Noise removal is a port of [RNNoise](https://github.com/xiph/rnnoise) ([licence](THIRD-PARTY.txt)). Headroom contains no HyperX code or artwork, and was built with [Claude Code](https://claude.com/claude-code).
+
+VB-CABLE ([www.vb-cable.com](https://www.vb-cable.com)) is VB-Audio's work and isn't covered by Headroom's licence. It's donationware, and all participations are welcome. Companies need [their own licences](https://vb-audio.com/Services/licensing.htm) for it.
 
 [MIT licence](LICENSE). Not affiliated with HyperX, HP, DTS or Dolby.

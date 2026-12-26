@@ -46,19 +46,29 @@ namespace Headroom
                 Get<Button>(b).Click += delegate { ToggleMute(); };
             OnToggle("Sidetone", headset.SetSidetone);
             OnToggle("Prompts", headset.SetPrompts);
+            OnToggle("ToTray", delegate(bool on) { settings.ToTray = on; SaveSettings(); });
+            Window.StateChanged += delegate { if (Window.WindowState == WindowState.Minimized && settings.ToTray) Tuck(); };
+            Window.Closed += delegate { if (tucked != null) tucked.Dispose(); };
             OnToggle("AutoSwitch", delegate(bool on) { settings.AutoSwitch = on; SaveSettings(); });
             OnToggle("Tray", SetTray);
             OnToggle("EqOnPc", SetEqOnPc);
             Get<Button>("PickOutput").Click += delegate { PickDevice(false); };
             Get<Button>("PickMic").Click += delegate { PickDevice(true); };
-            Get<Button>("GetCable").Click += delegate { Launch("https://vb-audio.com/Cable/"); };
+            Get<Button>("GetCable").Click += delegate { SetUpCable(); };
+            Get<Button>("StartClean").Click += delegate { error = null; offerHelper = false; SetTray(true); };
+            Get<Button>("Donate").Click += delegate { Launch("https://vb-audio.com/Cable/"); };
             Get<Button>("Report").Click += delegate { Launch("https://github.com/calin-andrei-rotaru/headroom/issues/new"); };
             Get<Button>("Remove").Click += delegate { Remove(); };
             Get<Button>("NoticeButton2").Click += delegate { NoticeAction2(); };
             settings.UseDevices();
             Get<Button>("Compare").Click += delegate { Compare(!comparing); };
-            Get<Button>("Copy").Click += delegate { CopyCode(); };
-            Get<Button>("Paste").Click += delegate { PasteCode(); };
+            Get<Button>("Share").Click += delegate
+            {
+                var m = new ContextMenu(); Item(m, "Copy sound code", CopyCode); Item(m, "Paste sound code", PasteCode);
+                var p = settings.Active == null ? null : settings.Find(settings.Active); if (p != null && !p.BuiltIn) Item(m, "Delete “" + p.Name + "”", DeletePreset);
+                Open(m, Get<Button>("Share"));
+            };
+            var version = typeof(MainWindow).Assembly.GetName().Version; Get<TextBlock>("Version").Text = "Headroom " + version.Major + "." + version.Minor;
             Get<Button>("Circle").Click += delegate { if (busy) busy = false; else PlaySpeakers(new[] { 0, 2, 1, 7, 5, 4, 6, 0 }); };
             Get<Button>("MicTest").Click += delegate { TestMic(); };
             OnToggle("Rumble", delegate(bool on) { settings.Mic.Rumble = on; SaveClean(); });
@@ -76,7 +86,7 @@ namespace Headroom
             roomTimer.Tick += delegate { roomTimer.Stop(); SaveSettings(); };
             Get<Slider>("Width").ValueChanged += delegate { if (updating) return; settings.Width = Get<Slider>("Width").Value / 100; roomTimer.Stop(); roomTimer.Start(); };
             Get<Slider>("Distance").ValueChanged += delegate { if (updating) return; settings.Distance = Get<Slider>("Distance").Value / 100; roomTimer.Stop(); roomTimer.Start(); };
-            if (live) try { virtualDevice = Virtual.Installed; cable = Virtual.HasCable; if (!TrayIcon.Running) { Virtual.Release(true); Virtual.Release(false); } } catch (System.Runtime.InteropServices.COMException) { }
+            if (live) try { virtualDevice = Virtual.Installed; cable = Virtual.HasCable; Cable.PutBack(settings.Folder); if (!TrayIcon.Running) { Virtual.Release(true); Virtual.Release(false); } } catch (System.Runtime.InteropServices.COMException) { }
             Get<Button>("AddGame").Click += delegate { AddGame(); };
             Get<Button>("GameHelper").Click += delegate { SetTray(true); };
             Get<Slider>("Balance").ValueChanged += delegate { if (!updating) { Mixer.Balance(apps, Get<Slider>("Balance").Value); ShowAppLevels(); } };
@@ -84,7 +94,6 @@ namespace Headroom
             OnShortcut("SoundKey", delegate { return settings.SoundKey; }, delegate(int k) { settings.SoundKey = k; });
             Get<Button>("Save").Click += delegate { SavePreset(); };
             Get<TextBox>("SaveName").KeyDown += delegate(object o, KeyEventArgs e) { if (e.Key == Key.Enter) SavePreset(); };
-            Get<Button>("Delete").Click += delegate { DeletePreset(); };
             Get<Button>("NoticeButton").Click += delegate { NoticeAction(); };
             Get<Slider>("Volume").ValueChanged += delegate { SetLevel(speaker, "Volume", "VolumeText"); };
             Get<Slider>("MicLevel").ValueChanged += delegate { SetLevel(mic, "MicLevel", "MicText"); };
@@ -141,6 +150,28 @@ namespace Headroom
             c.Click += delegate { if (updating) return; error = null; act(c.IsChecked == true); };
         }
 
+        // ---- By the clock --------------------------------------------------
+
+        TuckIcon tucked;
+        public bool Tucked { get { return tucked != null; } }
+
+        void Tuck()
+        {
+            // The helper already has an icon that opens Headroom, so the window can close and free its memory.
+            if (live && TrayIcon.Running && !settingUp && !busy) { Window.Close(); return; }
+            if (tucked == null) tucked = new TuckIcon(Untuck, ToggleMute, delegate { Window.Close(); });
+            tucked.Show(TuckTip(), Muted(headset.State)); Window.Hide();
+        }
+
+        public void Untuck()
+        {
+            if (tucked != null) { tucked.Dispose(); tucked = null; Window.Show(); }
+            if (Window.WindowState == WindowState.Minimized) Window.WindowState = WindowState.Normal;
+            Window.Activate();
+        }
+
+        string TuckTip() { var s = headset.State; return (model != null ? model.Name : "Headroom") + (s.Battery == null ? "" : ", " + s.Battery + "%") + (Muted(s) == true ? ", mic muted" : ""); }
+
         // ---- Status -------------------------------------------------------
 
         void Render()
@@ -163,20 +194,21 @@ namespace Headroom
             Get<TextBlock>("Battery").Text = s.Battery == null ? "–" : s.Battery + "%";
             Get<TextBlock>("Charging").Text = s.Charging == 1 ? "Charging" : s.Charging == 2 ? "Fully charged" : s.Battery == null ? "Battery" : s.Battery <= 15 ? "Charge soon" : "Battery";
             DrawRing(s.Battery ?? 0);
-            Get<TextBlock>("Life").Text = s.Battery == null ? "Settings appear here once the headset is on."
-                : model.Hours == 0 ? "" : "Up to about " + Math.Round(model.Hours * s.Battery.Value / 100) + " hours left, based on HyperX's " + model.Hours + "-hour rating.";
+            Get<TextBlock>("Life").Text = s.Battery == null ? ""
+                : model.Hours == 0 ? "" : "About " + Math.Round(model.Hours * s.Battery.Value / 100) + " hours left";
             foreach (string name in new[] { "Mute", "MicMute" }) RenderMute(Get<Button>(name), s);
 
             bool pc = settings.ShapeOnPc(model), eqReady = present && (!pc || virtualDevice || !live);
             Get<Border>("SoundCard").IsEnabled = Get<WrapPanel>("QuickChips").IsEnabled = eqReady;
-            Get<CheckBox>("EqOnPc").IsChecked = settings.EqOnPc; Get<CheckBox>("EqOnPc").Visibility = Seen(model != null && model.HasEq && (virtualDevice || !live || settings.EqOnPc));
+            Get<CheckBox>("EqOnPc").IsChecked = settings.EqOnPc; Get<CheckBox>("EqOnPc").IsEnabled = present; Get<Border>("EqCard").Visibility = Seen(model != null && model.HasEq && (virtualDevice || !live || settings.EqOnPc));
             Get<StackPanel>("DevicePanel").IsEnabled = on;
             Check("Sidetone", s.Sidetone); Check("Prompts", s.Prompts);
             foreach (var p in autoOff) p.Value.IsChecked = s.AutoOff == p.Key;
             bool helper = live && TrayIcon.StartsWithWindows;
             Get<CheckBox>("Tray").IsChecked = helper;
-            Get<StackPanel>("HelperOptions").IsEnabled = helper;
-            Get<CheckBox>("AutoSwitch").IsChecked = settings.AutoSwitch;
+            Get<StackPanel>("HelperOptions").Visibility = Seen(helper || !live);
+            Get<CheckBox>("AutoSwitch").IsChecked = settings.AutoSwitch; Get<CheckBox>("ToTray").IsChecked = settings.ToTray;
+            if (tucked != null) tucked.Show(TuckTip(), Muted(s));
             Get<Button>("GameHelper").Visibility = Get<TextBlock>("GameHint").Visibility = helper || settings.Games.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
             Get<TextBlock>("SoundHint").Text = present && !eqReady ? "This headset has no equaliser of its own, so your PC has to shape the sound. That needs the virtual audio device that comes with NGENUITY."
@@ -198,9 +230,13 @@ namespace Headroom
             foreach (RadioButton c in Get<WrapPanel>("NoiseChips").Children) c.IsChecked = i++ == o.Noise;
             Get<CheckBox>("Rumble").IsChecked = o.Rumble; Get<CheckBox>("Level").IsChecked = o.Level;
             Get<CheckBox>("Sharp").IsChecked = o.Sharp; Get<CheckBox>("Clarity").IsChecked = o.Clarity;
-            Get<StackPanel>("CleanOptions").IsEnabled = cable || !live; Get<Button>("GetCable").Visibility = Seen(live && !cable);
-            Get<TextBlock>("CleanHint").Text = live && !cable ? "Needs VB-CABLE, a free virtual microphone from VB-Audio. Install it, restart your PC, then open Headroom again. HyperX's own virtual microphone hisses unless NGENUITY runs, so Headroom no longer uses it."
-                : o.Any && live && !TrayIcon.Running ? "Saved, but the helper is off, so other apps still hear your plain mic."
+            Get<Button>("StartClean").Visibility = Seen(live && cable && o.Any && !TrayIcon.Running);
+            bool ready = cable || !live, waiting = !ready && Cable.Waiting(settings.Folder);
+            Get<StackPanel>("CleanOptions").Visibility = Seen(ready); Get<Button>("GetCable").Visibility = Seen(!ready && !waiting);
+            Get<Button>("GetCable").IsEnabled = !settingUp; Get<Button>("GetCable").Content = settingUp ? "Setting up…" : "Set up clean microphone";
+            Get<TextBlock>("CleanHint").Text = waiting ? "Almost done. Restart your PC to finish setting up the clean microphone."
+                : !ready ? "Gives Discord and games a second microphone, without the noise around you. Windows will ask for permission to add it."
+                : o.Any && live && !TrayIcon.Running ? "Not on yet: other apps still hear your plain mic. The clean one needs Headroom's helper, which starts with Windows and sits by the clock."
                 : "In Discord and games, choose the Default mic or \"CABLE Output\".";
         }
 
@@ -245,23 +281,25 @@ namespace Headroom
 
         void RenderNotice(HeadsetState s)
         {
-            string text = null, button = null, second = null;
-            if (afterAsking != null) { text = Question(); button = "Replace it"; second = virtualDevice || !live ? "Shape it on this PC" : "Leave it alone"; }
+            string text = null, button = null, second = null; bool calm = false; // calm: a hint, not a problem
+            if (afterAsking != null) { text = Question(); button = "Replace it"; second = virtualDevice || !live ? "Use my PC instead" : "Leave it alone"; }
             else if (error != null) { text = error; button = offerHelper ? "Turn on the helper" : "OK"; }
             else if (present && !s.Dongle) { }
             else if (!s.Dongle)
             {
+                calm = true;
                 text = speaker != null
                     ? "Bluetooth carries sound only. Plug in the headset's USB dongle to change its settings."
                     : "No HyperX headset found. Plug in its USB dongle and switch it on, or pick another headset.";
                 button = "Check again"; if (speaker == null) second = "Pick a headset";
             }
-            else if (!s.Linked) { text = "The dongle is plugged in. Switch the headset on, in wireless (2.4 GHz) mode."; button = "Check again"; }
+            else if (!s.Linked) { calm = true; text = "Switch your headset on, in wireless (2.4 GHz) mode."; button = "Check again"; }
             if (text == null && live && present && speaker != null && !speaker.IsDefault && !UsingOwn())
             {
                 text = "Windows is sending sound to " + Endpoint.DefaultName() + ", not your headset.";
                 button = "Use headset";
             }
+            Get<Border>("Notice").SetResourceReference(Border.BackgroundProperty, calm ? "Panel" : "NoticeBg");
             Get<Border>("Notice").Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
             Get<TextBlock>("NoticeText").Text = text ?? "";
             Get<Button>("NoticeButton").Content = button;
@@ -273,8 +311,8 @@ namespace Headroom
         string Question()
         {
             var old = live ? Ngenuity.Selected() : null;
-            return "This replaces the sound stored on your headset, and Headroom can't read that one back first. "
-                + (old == null ? "If you made it in NGENUITY, note it down there before you go on." : "Its last sound in NGENUITY, “" + old.Name + "”, will be added to your sounds so you can go back.");
+            return "This replaces the sound stored on your headset, which can't be read back. "
+                + (old == null ? "If you made it in NGENUITY, note it down first." : "“" + old.Name + "” from NGENUITY will be kept in your sounds, so you can go back.");
         }
 
         // Runs the action, but asks first if it would replace a sound the headset already holds.
@@ -307,6 +345,26 @@ namespace Headroom
             Render();
         }
 
+        // ---- The clean microphone -----------------------------------------
+
+        bool settingUp;
+        void SetUpCable()
+        {
+            settingUp = true; error = null; Render();
+            var t = new System.Threading.Thread(delegate()
+            {
+                string problem = null;
+                try { if (Cable.Install(settings.Folder) == Cable.Result.Failed) problem = "VB-CABLE's installer didn't start or finish. You can get it from vb-cable.com instead."; }
+                catch (Exception e)
+                {
+                    if (!(e is IOException || e is UnauthorizedAccessException || e is System.ComponentModel.Win32Exception || e is System.Runtime.InteropServices.COMException)) throw;
+                    problem = "Couldn't set up the clean microphone: " + e.Message;
+                }
+                Window.Dispatcher.BeginInvoke(new Action(delegate { settingUp = false; error = problem; cable = Virtual.HasCable; ReadAudio(); Render(); }));
+            }) { IsBackground = true };
+            t.SetApartmentState(System.Threading.ApartmentState.MTA); t.Start();
+        }
+
         // ---- Choosing devices ---------------------------------------------
 
         void PickDevice(bool microphone)
@@ -330,7 +388,9 @@ namespace Headroom
         {
             if (MessageBox.Show(Window, "This deletes your saved sounds and settings for good. Export any sound you want to keep with “Copy sound code” first.\n\nRemove Headroom from this PC?",
                 "Remove Headroom", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
-            try { removed = true; Removal.Run(settings.Folder); }
+            bool cableToo = Cable.Ours(settings.Folder) && (cable || Cable.Waiting(settings.Folder)) && MessageBox.Show(Window, "Headroom also installed VB-CABLE, the clean microphone. Do other apps still need it?\n\nYes keeps it. No removes it, and Windows will ask for permission.",
+                "Remove Headroom", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes) == MessageBoxResult.No;
+            try { removed = true; if (cableToo) { TrayIcon.SetEnabled(false); if (!Cable.Uninstall(settings.Folder)) throw new IOException("VB-CABLE wasn't removed."); } Removal.Run(settings.Folder); }
             catch (Exception e)
             {
                 if (!(e is IOException || e is UnauthorizedAccessException)) throw;
@@ -466,7 +526,7 @@ namespace Headroom
 
         void CopyCode()
         {
-            try { Clipboard.SetText(Settings.Join(Gains())); Flash("Copy", "Copied"); }
+            try { Clipboard.SetText(Settings.Join(Gains())); Flash("Share", "Copied"); }
             catch (System.Runtime.InteropServices.COMException) { error = "Another app is using the clipboard. Try again."; Render(); }
         }
 
@@ -493,9 +553,7 @@ namespace Headroom
             var p = settings.Active == null ? null : settings.Find(settings.Active);
             bool custom = settings.Active == null && (settings.Current != null || eqTimer.IsEnabled);
             Get<StackPanel>("SaveRow").Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
-            var del = Get<Button>("Delete");
-            del.Visibility = p != null && !p.BuiltIn ? Visibility.Visible : Visibility.Collapsed;
-            if (p != null) del.Content = "Delete “" + p.Name + "”";
+            Get<Button>("Share").Content = p != null && !p.BuiltIn ? "Share or delete…" : "Share…";
         }
 
         void SavePreset()
@@ -856,7 +914,7 @@ namespace Headroom
         void OnShortcut(string name, Func<int> get, Action<int> set)
         {
             var b = Get<Button>(name); bool waiting = false;
-            Action show = delegate { waiting = false; b.Content = Shortcut.Text(get()); };
+            Action show = delegate { waiting = false; b.Content = Shortcut.Text(get()); Get<Button>(name + "Clear").Visibility = Seen(get() != 0); };
             show();
             AutomationProperties.SetName(b, name == "MuteKey" ? "Shortcut to mute the microphone" : "Shortcut for the next sound");
             b.Click += delegate { waiting = true; b.Content = "Press the keys"; };

@@ -79,6 +79,10 @@
       <Setter Property="Focusable" Value="False"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></Setter.Value></Setter>
     </Style>
+    <Style x:Key="Filled" TargetType="RepeatButton">
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton"><Grid Background="Transparent"><Border Height="4" CornerRadius="2" Background="{DynamicResource Accent}" Margin="7,0,-4,0"/></Grid></ControlTemplate></Setter.Value></Setter>
+    </Style>
     <Style x:Key="Dot" TargetType="Thumb">
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Thumb">
         <Ellipse Width="18" Height="18" Fill="{DynamicResource Accent}" Stroke="{DynamicResource Panel}" StrokeThickness="3"/>
@@ -92,11 +96,12 @@
           <Grid Background="Transparent" MinHeight="22">
             <Border Height="4" CornerRadius="2" Background="{DynamicResource Track}" VerticalAlignment="Center" Margin="7,0"/>
             <Track x:Name="PART_Track">
-              <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource Blank}" Command="Slider.DecreaseLarge"/></Track.DecreaseRepeatButton>
+              <Track.DecreaseRepeatButton><RepeatButton x:Name="fill" Style="{StaticResource Filled}" Command="Slider.DecreaseLarge"/></Track.DecreaseRepeatButton>
               <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource Blank}" Command="Slider.IncreaseLarge"/></Track.IncreaseRepeatButton>
               <Track.Thumb><Thumb Style="{StaticResource Dot}"/></Track.Thumb>
             </Track>
           </Grid>
+          <ControlTemplate.Triggers><Trigger Property="Tag" Value="centre"><Setter TargetName="fill" Property="Style" Value="{StaticResource Blank}"/></Trigger></ControlTemplate.Triggers>
         </ControlTemplate></Setter.Value></Setter>
       <Style.Triggers>
         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
@@ -171,9 +176,10 @@
   <DockPanel Margin="16,20,16,20">
     <DockPanel DockPanel.Dock="Left" Width="196" Margin="0,0,20,0">
       <StackPanel DockPanel.Dock="Top" Margin="14,4,0,20">
-        <TextBlock x:Name="Title" Text="Headroom" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <TextBlock x:Name="Title" Text="Headroom" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap"/>
         <TextBlock x:Name="Status" Style="{StaticResource Hint}" Margin="0,2,0,0" AutomationProperties.LiveSetting="Polite"/>
       </StackPanel>
+      <TextBlock x:Name="Version" Style="{StaticResource Hint}" FontSize="12" DockPanel.Dock="Bottom" Margin="14,0,0,0"/>
       <StackPanel x:Name="Nav">
         <RadioButton x:Name="NavHome" Style="{StaticResource Nav}" Tag="&#xE80F;" Content="Home"/>
         <RadioButton x:Name="NavSound" Style="{StaticResource Nav}" Tag="&#xE9E9;" Content="Sound"/>
@@ -185,9 +191,9 @@
     </DockPanel>
     <Border x:Name="Notice" DockPanel.Dock="Top" Style="{StaticResource Card}" Background="{DynamicResource NoticeBg}" Visibility="Collapsed">
       <DockPanel>
-        <StackPanel DockPanel.Dock="Right" Margin="16,0,0,0" VerticalAlignment="Center">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
+          <Button x:Name="NoticeButton2" Margin="0,0,8,0" Visibility="Collapsed"/>
           <Button x:Name="NoticeButton"/>
-          <Button x:Name="NoticeButton2" Margin="0,8,0,0" Visibility="Collapsed"/>
         </StackPanel>
         <TextBlock x:Name="NoticeText" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
       </DockPanel>
@@ -209,10 +215,10 @@
               <StackPanel Grid.Column="1" VerticalAlignment="Center">
                 <TextBlock x:Name="Life" Style="{StaticResource Hint}" Margin="0,0,0,12"/>
                 <Button x:Name="Mute" HorizontalAlignment="Stretch" Padding="16,12"/>
-            <StackPanel x:Name="VolumePanel" Margin="0,18,0,0">
-              <DockPanel><TextBlock x:Name="VolumeText" DockPanel.Dock="Right" Style="{StaticResource Hint}"/><TextBlock Text="Volume"/></DockPanel>
-              <Slider x:Name="Volume" Maximum="100" SmallChange="2" LargeChange="10" Margin="0,4,0,0" AutomationProperties.Name="Volume"/>
-            </StackPanel>
+                <StackPanel x:Name="VolumePanel" Margin="0,18,0,0">
+                  <DockPanel><TextBlock x:Name="VolumeText" DockPanel.Dock="Right" Style="{StaticResource Hint}"/><TextBlock Text="Volume"/></DockPanel>
+                  <Slider x:Name="Volume" Maximum="100" SmallChange="2" LargeChange="10" Margin="0,4,0,0" AutomationProperties.Name="Volume"/>
+                </StackPanel>
               </StackPanel>
             </Grid>
           </Border>
@@ -254,14 +260,14 @@
               </StackPanel>
               <WrapPanel Margin="0,16,0,-8">
                 <Button x:Name="Compare" Content="Compare with flat" Margin="0,0,8,8"/>
-                <Button x:Name="Copy" Content="Copy sound code" Margin="0,0,8,8"/>
-                <Button x:Name="Paste" Content="Paste sound code" Margin="0,0,8,8"/>
-                <Button x:Name="Delete" Margin="0,0,8,8" Visibility="Collapsed"/>
+                <Button x:Name="Share" Content="Share or delete…" Margin="0,0,8,8"/>
               </WrapPanel>
-              <CheckBox x:Name="EqOnPc" Margin="0,18,0,0" AutomationProperties.Name="Shape the sound on this PC instead">
-                <StackPanel><TextBlock Text="Shape the sound on this PC instead"/><TextBlock Text="Leaves the sound stored on your headset alone. Adds a short delay and uses a little processor time." Style="{StaticResource Hint}"/></StackPanel>
-              </CheckBox>
             </StackPanel>
+          </Border>
+          <Border x:Name="EqCard" Style="{StaticResource Card}">
+              <CheckBox x:Name="EqOnPc" AutomationProperties.Name="Shape the sound on this PC instead">
+                <StackPanel><TextBlock Text="Shape the sound on this PC instead"/><TextBlock Text="Leaves the headset's own sound alone, but adds a short delay." Style="{StaticResource Hint}"/></StackPanel>
+              </CheckBox>
           </Border>
         </StackPanel>
 
@@ -304,23 +310,30 @@
           <Border x:Name="CleanCard" Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="Clean up my voice" Style="{StaticResource H}"/>
             <TextBlock x:Name="CleanHint" Style="{StaticResource Hint}" Margin="0,2,0,0"/>
-            <Button x:Name="GetCable" Content="Get VB-CABLE" HorizontalAlignment="Left" Margin="0,12,0,0" Visibility="Collapsed"/>
+            <Button x:Name="GetCable" HorizontalAlignment="Left" Margin="0,14,0,0" Visibility="Collapsed" Background="{DynamicResource Accent}" Foreground="{DynamicResource OnAccent}"/>
             <StackPanel x:Name="CleanOptions">
-            <TextBlock Text="Remove background noise" Margin="0,16,0,8"/>
-            <WrapPanel x:Name="NoiseChips" Margin="0,0,0,-8"/>
-            <CheckBox x:Name="Rumble" Margin="0,16,0,0" AutomationProperties.Name="Cut low rumble">
-              <StackPanel><TextBlock Text="Cut low rumble"/><TextBlock Text="Desk bumps, footsteps and traffic." Style="{StaticResource Hint}"/></StackPanel>
-            </CheckBox>
-            <CheckBox x:Name="Level" Margin="0,16,0,0" AutomationProperties.Name="Even out my loudness">
-              <StackPanel><TextBlock Text="Even out my loudness"/><TextBlock Text="Quiet words come up, shouting comes down." Style="{StaticResource Hint}"/></StackPanel>
-            </CheckBox>
-            <CheckBox x:Name="Sharp" Margin="0,16,0,0" AutomationProperties.Name="Soften sharp S sounds">
-              <StackPanel><TextBlock Text="Soften sharp S sounds"/><TextBlock Text="For voices that hiss on the mic." Style="{StaticResource Hint}"/></StackPanel>
-            </CheckBox>
-            <CheckBox x:Name="Clarity" Margin="0,16,0,0" AutomationProperties.Name="Extra clarity">
-              <StackPanel><TextBlock Text="Extra clarity"/><TextBlock Text="Brings speech forward in a busy game." Style="{StaticResource Hint}"/></StackPanel>
-            </CheckBox>
+              <TextBlock Text="Remove background noise" Margin="0,16,0,8"/>
+              <WrapPanel x:Name="NoiseChips" Margin="0,0,0,-8"/>
+              <UniformGrid Columns="2" Margin="0,4,-24,0">
+              <CheckBox x:Name="Rumble" Margin="0,16,24,0" VerticalAlignment="Top" AutomationProperties.Name="Cut low rumble">
+                <StackPanel><TextBlock Text="Cut low rumble"/><TextBlock Text="Desk bumps and footsteps." Style="{StaticResource Hint}"/></StackPanel>
+              </CheckBox>
+              <CheckBox x:Name="Level" Margin="0,16,24,0" VerticalAlignment="Top" AutomationProperties.Name="Even out my loudness">
+                <StackPanel><TextBlock Text="Even out my loudness"/><TextBlock Text="Quiet words up, shouts down." Style="{StaticResource Hint}"/></StackPanel>
+              </CheckBox>
+              <CheckBox x:Name="Sharp" Margin="0,16,24,0" VerticalAlignment="Top" AutomationProperties.Name="Soften sharp S sounds">
+                <StackPanel><TextBlock Text="Soften sharp S sounds"/><TextBlock Text="For voices that hiss." Style="{StaticResource Hint}"/></StackPanel>
+              </CheckBox>
+              <CheckBox x:Name="Clarity" Margin="0,16,24,0" VerticalAlignment="Top" AutomationProperties.Name="Extra clarity">
+                <StackPanel><TextBlock Text="Extra clarity"/><TextBlock Text="Brings speech forward." Style="{StaticResource Hint}"/></StackPanel>
+              </CheckBox>
+              </UniformGrid>
             </StackPanel>
+            <Button x:Name="StartClean" Content="Turn on the clean microphone" HorizontalAlignment="Left" Margin="0,16,0,0" Visibility="Collapsed" Background="{DynamicResource Accent}" Foreground="{DynamicResource OnAccent}"/>
+            <WrapPanel x:Name="CableCredit" Margin="0,16,0,0">
+              <TextBlock Text="Uses VB-CABLE by VB-Audio (www.vb-cable.com). It's donationware, all participations are welcome." Style="{StaticResource Hint}" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
+              <Button x:Name="Donate" Padding="0,2" Background="Transparent" FontSize="12"><TextBlock Text="Support VB-Audio" TextDecorations="Underline"/></Button>
+            </WrapPanel>
           </StackPanel></Border>
           <Border x:Name="MicTestCard" Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="How do I sound?" Style="{StaticResource H}"/>
@@ -330,14 +343,13 @@
             </Border>
             <Button x:Name="MicTest" Content="Record and play back" HorizontalAlignment="Left"/>
           </StackPanel></Border>
-          
         </StackPanel>
 
         <StackPanel x:Name="Apps" Visibility="Collapsed">
           <Border Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="Game and chat balance" Style="{StaticResource H}"/>
             <TextBlock x:Name="BalanceText" Text="" Style="{StaticResource Hint}" Margin="0,2,0,0"/>
-            <Slider x:Name="Balance" Minimum="-1" Maximum="1" SmallChange="0.1" LargeChange="0.25" Margin="0,10,0,0" AutomationProperties.Name="Game and chat balance"/>
+            <Slider x:Name="Balance" Tag="centre" Minimum="-1" Maximum="1" SmallChange="0.1" LargeChange="0.25" Margin="0,10,0,0" AutomationProperties.Name="Game and chat balance"/>
             <DockPanel><TextBlock Text="Game" Style="{StaticResource Hint}"/><TextBlock Text="Chat" Style="{StaticResource Hint}" HorizontalAlignment="Right"/></DockPanel>
           </StackPanel></Border>
           <Border Style="{StaticResource Card}"><StackPanel>
@@ -360,11 +372,11 @@
         <StackPanel x:Name="Settings" Visibility="Collapsed">
           <Border Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="Headset" Style="{StaticResource H}"/>
-            <TextBlock Text="Automatic finds a HyperX headset. You can also pick one from any other brand." Style="{StaticResource Hint}" Margin="0,2,0,0"/>
+            <TextBlock Text="Automatic finds a HyperX headset. Any other brand works too if you pick it here." Style="{StaticResource Hint}" Margin="0,2,0,0"/>
             <DockPanel Margin="0,14,0,0"><Button x:Name="PickOutput" DockPanel.Dock="Right" MinWidth="130" Margin="16,0,0,0"/><TextBlock Text="Headphones" VerticalAlignment="Center"/></DockPanel>
             <DockPanel Margin="0,10,0,0"><Button x:Name="PickMic" DockPanel.Dock="Right" MinWidth="130" Margin="16,0,0,0"/><TextBlock Text="Microphone" VerticalAlignment="Center"/></DockPanel>
             <StackPanel x:Name="Untested" Margin="0,14,0,0" Visibility="Collapsed">
-              <TextBlock Text="Support for this model follows published notes and hasn't been tried on a real one yet. Does everything work?" Style="{StaticResource Hint}"/>
+              <TextBlock Text="Nobody has tried this model with Headroom yet. Does everything work?" Style="{StaticResource Hint}"/>
               <Button x:Name="Report" Content="Tell us on GitHub" HorizontalAlignment="Left" Margin="0,8,0,0"/>
             </StackPanel>
           </StackPanel></Border>
@@ -374,15 +386,20 @@
               <StackPanel><TextBlock Text="Voice prompts"/><TextBlock Text="Spoken messages such as power on and low battery." Style="{StaticResource Hint}"/></StackPanel>
             </CheckBox>
             <StackPanel x:Name="AutoOffPanel">
-            <TextBlock Text="Switch off when silent" Margin="0,16,0,0"/>
-            <TextBlock Text="Saves battery. Very quiet sound can count as silence." Style="{StaticResource Hint}" Margin="0,0,0,0"/>
-            <WrapPanel x:Name="AutoOff" Margin="0,8,0,-8"/>
+              <TextBlock Text="Switch off when silent" Margin="0,16,0,0"/>
+              <TextBlock Text="Saves battery. Very quiet sound can count as silence." Style="{StaticResource Hint}"/>
+              <WrapPanel x:Name="AutoOff" Margin="0,8,0,-8"/>
             </StackPanel>
           </StackPanel></Border>
+          <Border Style="{StaticResource Card}">
+            <CheckBox x:Name="ToTray" AutomationProperties.Name="Minimise to the tray">
+              <StackPanel><TextBlock Text="Minimise to the tray"/><TextBlock Text="Moves Headroom from the taskbar to an icon by the clock. New icons may be behind the ^ arrow." Style="{StaticResource Hint}"/></StackPanel>
+            </CheckBox>
+          </Border>
           <Border Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="Helper" Style="{StaticResource H}"/>
             <CheckBox x:Name="Tray" Margin="0,12,0,0" AutomationProperties.Name="Run the helper by the clock">
-              <StackPanel><TextBlock Text="Run the helper by the clock"/><TextBlock Text="Shows battery, warns you at 15%, and starts with Windows. The options below need it." Style="{StaticResource Hint}"/></StackPanel>
+              <StackPanel><TextBlock Text="Run the helper by the clock"/><TextBlock Text="Shows battery, starts with Windows, and unlocks shortcuts, game sounds and voice clean-up." Style="{StaticResource Hint}"/></StackPanel>
             </CheckBox>
             <StackPanel x:Name="HelperOptions">
             <CheckBox x:Name="AutoSwitch" Margin="0,16,0,0" AutomationProperties.Name="Switch sound to the headset when it turns on">
@@ -402,8 +419,8 @@
           </StackPanel></Border>
           <Border Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="Remove Headroom" Style="{StaticResource H}"/>
-            <TextBlock Text="Stops the helper, puts your sound devices back, and deletes your saved sounds and settings. The sound stored on your headset stays as it is." Style="{StaticResource Hint}" Margin="0,2,0,0"/>
-            <Button x:Name="Remove" Content="Remove from this PC" HorizontalAlignment="Left" Margin="0,12,0,0"/>
+            <TextBlock Text="Puts your sound devices back and deletes your saved sounds and settings." Style="{StaticResource Hint}" Margin="0,2,0,0"/>
+            <Button x:Name="Remove" Content="Remove from this PC…" HorizontalAlignment="Left" Margin="0,12,0,0"/>
           </StackPanel></Border>
         </StackPanel>
       </Grid>
