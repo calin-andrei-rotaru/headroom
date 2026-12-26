@@ -31,7 +31,7 @@ You need 64-bit Windows 11 and the headset's USB dongle. Bluetooth carries sound
 
 The app isn't code-signed, so Windows may warn you the first time. If you'd rather not trust a download, build it yourself.
 
-**Voice clean-up and Headroom surround** use the virtual audio device that comes with [NGENUITY](https://hyperx.com/pages/ngenuity). Keep NGENUITY installed but closed for those two. Everything else works without it. For voice clean-up, choose **NGENUITY - Microphone** as the input in Discord or your game.
+**Voice clean-up and Headroom surround** use the virtual audio device that comes with [NGENUITY](https://hyperx.com/pages/ngenuity) (tested with version 3, not Legacy). Keep NGENUITY installed but closed for those two. Everything else works without it. For voice clean-up, choose **NGENUITY - Microphone** as the input in Discord or your game.
 
 **DTS and Dolby** need their own apps and may need a licence: [DTS Sound Unbound](https://apps.microsoft.com/detail/9pj0nkl8mcsj), [Dolby Access](https://apps.microsoft.com/detail/9n0866fs04w8).
 
