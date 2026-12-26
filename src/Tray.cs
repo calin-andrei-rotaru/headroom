@@ -20,7 +20,9 @@ namespace Headroom
         readonly MenuItem mute = new MenuItem("Mute microphone");
         readonly Engine engine = new Engine();
         readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer(), engineTimer = new System.Windows.Forms.Timer(), gameTimer = new System.Windows.Forms.Timer(), usb = new System.Windows.Forms.Timer();
-        readonly GameWatch games; readonly Switcher switcher = new Switcher(Settings.DefaultFolder);
+        readonly GameWatch games; readonly Switcher switcher = new Switcher(Settings.DefaultFolder), micSwitcher = new Switcher(Settings.DefaultFolder, true);
+        readonly Steady steady = new Steady(); readonly DoublePress press = new DoublePress(); readonly MicWatch mics = new MicWatch(); readonly System.Windows.Forms.Timer again = new System.Windows.Forms.Timer();
+        readonly Stopwatch clock = Stopwatch.StartNew(); MicLight light; long ownMute = -10000; int beat; bool matched;
         Settings settings = new Settings(Settings.DefaultFolder);
         double[] gameCurve; Process guard; string title = "Headset";
         IntPtr drawn;
@@ -57,10 +59,12 @@ namespace Headroom
             using (var reload = new EventWaitHandle(false, EventResetMode.AutoReset, ReloadEvent, out ignore))
             {
                 if (!first) return;
+                Guardian.CrashQuickly();
+                SetProcessDPIAware(); // keeps the microphone light sharp
                 var t = new TrayIcon();
                 ThreadPool.RegisterWaitForSingleObject(quit, delegate { t.BeginInvoke(new Action(Application.Exit)); }, null, -1, true);
                 ThreadPool.RegisterWaitForSingleObject(reload, delegate { t.BeginInvoke(new Action(t.Reload)); }, null, -1, false);
-                Application.ApplicationExit += delegate { t.icon.Visible = false; t.engineTimer.Stop(); t.games.Dispose(); t.engine.Dispose(); Thread.Sleep(200); t.headset.Dispose(); };
+                Application.ApplicationExit += delegate { t.icon.Visible = false; t.engineTimer.Stop(); t.games.Dispose(); if (t.light != null) t.light.Dispose(); t.engine.Dispose(); Thread.Sleep(200); t.headset.Dispose(); };
                 Application.Run();
             }
         }
@@ -70,7 +74,7 @@ namespace Headroom
             ShowInTaskbar = false;
             var open = new MenuItem("Open Headroom", delegate { Open(); }); open.DefaultItem = true;
             mute.Click += delegate { ToggleMute(); };
-            icon.ContextMenu = new ContextMenu(new[] { open, mute, new MenuItem("-"), new MenuItem("Close until next sign-in", delegate { Application.Exit(); }) });
+            icon.ContextMenu = new ContextMenu(new[] { open, mute, new MenuItem("Use the other microphone", delegate { OtherMic(); }), new MenuItem("-"), new MenuItem("Close until next sign-in", delegate { Application.Exit(); }) });
             icon.DoubleClick += delegate { Open(); };
             settings.UseDevices();
             CreateHandle(); // hidden window that hears USB changes and shortcuts
@@ -83,7 +87,8 @@ namespace Headroom
             gameTimer.Tick += delegate { games.Check(); };
             gameTimer.Start();
             engineTimer.Interval = 500;
-            engineTimer.Tick += delegate { Guard(delegate { engine.Tick(settings); }); };
+            engineTimer.Tick += delegate { Guard(delegate { engine.Tick(settings); }); if (settings.SyncMute || settings.Light > 0 || headset.State.MicMuted == null) Guard(delegate { Microphone(++beat % 4 == 0); }); };
+            again.Tick += delegate { again.Stop(); Render(); };
             engineTimer.Start();
             usb.Interval = 1500; usb.Tick += delegate { usb.Stop(); Render(); }; // Windows needs a moment to list a new sound device
             Guard(delegate { Cable.PutBack(Settings.DefaultFolder); });
@@ -137,14 +142,49 @@ namespace Headroom
 
         void ToggleMute()
         {
-            if (headset.State.MicMuted == null) return;
-            bool on = headset.State.MicMuted != true;
-            headset.SetMicMute(on);
+            var now = headset.State.MicMuted; bool on; ownMute = clock.ElapsedMilliseconds;
+            if (now != null) { on = now != true; headset.SetMicMute(on); }
+            else
+            {
+                // This headset can't be muted by a PC, or it's off: mute the microphone in Windows instead.
+                bool? silent = null; Guard(delegate { mics.Look(); silent = mics.Silent(null); }); if (silent == null) return;
+                on = silent != true; Guard(delegate { mics.Toggle(on); Render(); });
+            }
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try { var e = Endpoint.Find(false); if (e != null) Sound.Play(e.Id, Sound.Chime(!on), 2); }
                 catch (IOException) { } // the mute still happened; only the chime is missing
             });
+        }
+
+        // Moves apps between the headset's microphone and your other one.
+        void OtherMic()
+        {
+            string name = null; bool to = false;
+            Guard(delegate { Microphone(true); to = !mics.OnHeadset; name = micSwitcher.Swap(to); if (to) engine.Reclaim(); Microphone(true); });
+            icon.ShowBalloonTip(1500, name == null ? "No other microphone to use" : "Microphone: " + name, name == null ? "Pick one in Windows' sound settings first, and Headroom will remember it." : title, ToolTipIcon.None);
+        }
+
+        // Matches the mute with Windows if you want that, and updates the light.
+        void Microphone(bool look)
+        {
+            var s = headset.State; if (look) mics.Look();
+            if (settings.SyncMute && s.Linked && s.MicMuted != null)
+            {
+                bool? want = mics.Match(s.MicMuted == true, clock.ElapsedMilliseconds);
+                matched = true;
+                if (want != null && clock.ElapsedMilliseconds - ownMute > 1000) { ownMute = clock.ElapsedMilliseconds; headset.SetMicMute(want.Value); }
+            }
+            else if (!s.Linked && matched)
+            {
+                matched = false; mics.Forget();
+                if (!mics.OnHeadset && mics.Silent(null) == true) icon.ShowBalloonTip(5000, "Your microphone is still muted", "The headset is off. Right-click this icon to unmute it.", ToolTipIcon.None);
+            }
+            bool? silent = settings.Light > 0 || s.MicMuted == null ? mics.Silent(s.MicMuted) : null;
+            bool on = silent != null && (settings.Light == 2 || settings.Light == 1 && silent == true);
+            if (on) { if (light == null) light = new MicLight(); light.Set(silent.Value, settings.Corner); }
+            else if (light != null) { light.Dispose(); light = null; }
+            if (s.MicMuted == null) { mute.Enabled = silent != null; mute.Checked = silent == true; }
         }
 
         void NextSound()
@@ -178,22 +218,28 @@ namespace Headroom
             {
                 // The headset must be the default before the engine takes over, and again before switching away from it.
                 bool ready = false; Guard(delegate { ready = Endpoint.Ready(s); });
+                int wait; ready = steady.Step(ready, s.Dongle, clock.ElapsedMilliseconds, out wait);
+                again.Stop(); if (wait > 0) { again.Interval = wait + 20; again.Start(); }
                 if (!ready) Guard(delegate { engine.Apply(Fresh(), false, null); });
                 Guard(delegate { switcher.Update(ready, Fresh().AutoSwitch); });
+                Guard(delegate { micSwitcher.Update(ready, settings.AutoMic); });
                 if (ready) Guard(delegate { engine.Apply(Fresh(), true, Curve()); });
                 Guard(Watch);
+                if (press.Step(s.MicMuted, clock.ElapsedMilliseconds - ownMute < 1500, clock.ElapsedMilliseconds) && settings.PressTwice) OtherMic();
+                Guard(delegate { Microphone(true); });
                 Guard(delegate { var e = Endpoint.Find(false); title = s.Model != null ? s.Model.Name : e != null ? e.Short : "Headset"; });
             }
             int? b = s.Linked ? s.Battery : null;
             bool charging = s.Charging == 1, muted = s.MicMuted == true;
             string tip = title + (b != null ? ": " + b + "%" + (charging ? ", charging" : "") + (muted ? ", mic muted" : "") : s.Dongle && !s.Linked ? ": not connected" : "");
             icon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip; // Windows allows no more
-            mute.Enabled = s.MicMuted != null; mute.Checked = muted;
+            if (s.MicMuted != null) { mute.Enabled = true; mute.Checked = muted; }
             string label = b == null ? "–" : b >= 100 ? "F" : b.ToString();
             string key = label + (b <= 15) + muted;
             if (key != shown) { shown = key; Draw(label, b <= 15, muted); }
-            if (b > 20 || charging) warned = false;
-            if (b <= 15 && !charging && !warned) { warned = true; icon.ShowBalloonTip(5000, "Headset battery low", "Your " + title + " is at " + b + "%.", ToolTipIcon.None); }
+            int floor = settings.LowBattery;
+            if (b > floor + 5 || charging) warned = false;
+            if (floor > 0 && b <= floor && !charging && !warned) { warned = true; icon.ShowBalloonTip(5000, "Headset battery low", "Your " + title + " is at " + b + "%.", ToolTipIcon.None); }
         }
 
         void Draw(string text, bool low, bool muted)
@@ -219,6 +265,7 @@ namespace Headroom
         }
 
         [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+        [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr w, int id, uint mods, uint key);
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr w, int id);
     }
@@ -227,6 +274,12 @@ namespace Headroom
     // sending sound to a device nobody reads, so this puts the real headset back and starts the helper again.
     public static class Guardian
     {
+        // Windows can hold a crashed app for 20 seconds to write a report, with your sound gone. End at once instead.
+        public static void CrashQuickly()
+        {
+            AppDomain.CurrentDomain.UnhandledException += delegate { Process.GetCurrentProcess().Kill(); };
+        }
+
         public static void Run(string pid)
         {
             if (Wait(pid)) Process.Start(Assembly.GetEntryAssembly().Location, "--tray");
@@ -272,7 +325,7 @@ namespace Headroom
         public static void DeleteFiles(string folder)
         {
             if (!Directory.Exists(folder)) return;
-            foreach (string f in new[] { "settings.txt", "settings.txt.new", "speakers.txt", "microphone.txt", "cable.txt" }) File.Delete(Path.Combine(folder, f));
+            foreach (string f in new[] { "settings.txt", "settings.txt.new", "speakers.txt", "othermic.txt", "microphone.txt", "cable.txt" }) File.Delete(Path.Combine(folder, f));
             if (Directory.GetFileSystemEntries(folder).Length == 0) Directory.Delete(folder);
         }
     }

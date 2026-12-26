@@ -405,6 +405,11 @@
             <CheckBox x:Name="AutoSwitch" Margin="0,16,0,0" AutomationProperties.Name="Switch sound to the headset when it turns on">
               <StackPanel><TextBlock Text="Switch sound to the headset when it turns on"/><TextBlock Text="Goes back to your speakers when it turns off or is unplugged. Not for Bluetooth." Style="{StaticResource Hint}"/></StackPanel>
             </CheckBox>
+            <CheckBox x:Name="AutoMic" Margin="0,16,0,0" AutomationProperties.Name="Switch the microphone too">
+              <StackPanel><TextBlock Text="Switch the microphone too"/><TextBlock Text="Goes back to your other microphone when the headset turns off." Style="{StaticResource Hint}"/></StackPanel>
+            </CheckBox>
+            <TextBlock Text="Low battery warning" Margin="0,16,0,0"/>
+            <WrapPanel x:Name="LowBattery" Margin="0,8,0,-8"/>
             <DockPanel Margin="0,16,0,0">
               <Button x:Name="MuteKeyClear" DockPanel.Dock="Right" Content="Clear" Margin="8,0,0,0"/>
               <Button x:Name="MuteKey" DockPanel.Dock="Right" MinWidth="130" Margin="16,0,0,0"/>
@@ -415,6 +420,24 @@
               <Button x:Name="SoundKey" DockPanel.Dock="Right" MinWidth="130" Margin="16,0,0,0"/>
               <StackPanel><TextBlock Text="Next sound"/><TextBlock Text="Steps through your sounds." Style="{StaticResource Hint}"/></StackPanel>
             </DockPanel>
+            </StackPanel>
+          </StackPanel></Border>
+          <Border x:Name="MuteCard" Style="{StaticResource Card}"><StackPanel>
+            <TextBlock Text="Mute" Style="{StaticResource H}"/>
+            <StackPanel x:Name="MuteButtonOptions">
+            <CheckBox x:Name="SyncMute" Margin="0,12,0,0" AutomationProperties.Name="Match the headset's mute with Windows">
+              <StackPanel><TextBlock Text="Match the headset's mute with Windows"/><TextBlock Text="The mute button works for whichever microphone you're using, and muting in Windows mutes the headset." Style="{StaticResource Hint}"/></StackPanel>
+            </CheckBox>
+            <CheckBox x:Name="PressTwice" Margin="0,16,0,0" AutomationProperties.Name="Press mute twice to change microphone">
+              <StackPanel><TextBlock Text="Press mute twice to change microphone"/><TextBlock Text="Two quick presses on the headset switch between its microphone and your other one." Style="{StaticResource Hint}"/></StackPanel>
+            </CheckBox>
+            </StackPanel>
+            <TextBlock Text="Microphone light" Margin="0,16,0,0"/>
+            <TextBlock Text="A small dot on your screen: green when you can be heard, red with a line when you're muted. Some full-screen games hide it." Style="{StaticResource Hint}"/>
+            <WrapPanel x:Name="Light" Margin="0,8,0,-8"/>
+            <StackPanel x:Name="CornerPanel">
+              <TextBlock Text="Corner" Margin="0,16,0,0"/>
+              <WrapPanel x:Name="Corner" Margin="0,8,0,-8"/>
             </StackPanel>
           </StackPanel></Border>
           <Border Style="{StaticResource Card}"><StackPanel>

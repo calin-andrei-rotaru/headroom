@@ -57,10 +57,20 @@ namespace Headroom
         public static bool InUse(string endpointId)
         {
             IMMDevice d = Endpoint.Open(endpointId); object o; Guid iid = typeof(IAudioSessionManager2).GUID; IAudioSessionEnumerator list; int n;
-            if (d == null || d.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) return false;
-            if (((IAudioSessionManager2)o).GetSessionEnumerator(out list) != 0 || list.GetCount(out n) != 0) return false;
-            for (int i = 0; i < n; i++) { IAudioSessionControl2 c; int state; if (list.GetSession(i, out c) == 0 && c.GetState(out state) == 0 && state == 1) return true; }
-            return false;
+            if (d == null) return false;
+            try { if (d.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) return false; } finally { Com.Free(d); }
+            list = null;
+            try
+            {
+                if (((IAudioSessionManager2)o).GetSessionEnumerator(out list) != 0 || list.GetCount(out n) != 0) return false;
+                for (int i = 0; i < n; i++)
+                {
+                    IAudioSessionControl2 c; int state; if (list.GetSession(i, out c) != 0) continue;
+                    try { if (c.GetState(out state) == 0 && state == 1) return true; } finally { Com.Free(c); }
+                }
+                return false;
+            }
+            finally { Com.Free(list); Com.Free(o); }
         }
 
         // -1 is all game, +1 is all chat.

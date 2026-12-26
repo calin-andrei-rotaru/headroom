@@ -42,7 +42,8 @@ namespace Headroom
         {
             if (!microphone) { if (!Busy) Back(false, sink, "012"); return; }
             if (!Busy) Back(true, old, "012"); // chosen by Headroom 0.9
-            if (File.Exists(Marker) && Back(true, CableOut, File.ReadAllText(Marker))) File.Delete(Marker);
+            if (!File.Exists(Marker) || !Back(true, CableOut, File.ReadAllText(Marker))) return;
+            File.Delete(Marker); var clean = MicOutput; if (clean != null && clean.Muted) clean.Muted = false; // muted along with the headset
         }
 
         static bool Back(bool microphone, string name, string roles)
@@ -83,7 +84,7 @@ namespace Headroom
             }
             IMMDevice d = Endpoint.Open(id); object o; Guid iid = typeof(IAudioClient).GUID;
             if (d == null) throw new IOException("Audio device not found");
-            Check(d.Activate(ref iid, 23, IntPtr.Zero, out o)); client = (IAudioClient)o;
+            try { Check(d.Activate(ref iid, 23, IntPtr.Zero, out o)); } finally { Com.Free(d); } client = (IAudioClient)o;
             // shared, event driven, let Windows convert the format
             int flags = unchecked((int)0x80000000) | 0x08000000 | 0x00040000 | (loopback ? 0x00020000 : 0);
             Check(client.Initialize(0, flags, 200000, 0, Format(channels), IntPtr.Zero));
@@ -108,7 +109,8 @@ namespace Headroom
         static object Open(string id, int block, int channels)
         {
             object o; Guid iid = typeof(IAudioClient3).GUID; IntPtr format = IntPtr.Zero; int normal, step, min, max; var d = Endpoint.Open(id); bool ok = false;
-            if (d == null || d.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) return null;
+            if (d == null) return null;
+            try { if (d.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) return null; } finally { Com.Free(d); }
             var c = (IAudioClient3)o;
             try
             {
@@ -212,7 +214,7 @@ namespace Headroom
         public Pipe(string source, bool isLoopback, int inputChannels, string destination, int outputChannels, Processor p)
         {
             from = source; loopback = isLoopback; inCh = inputChannels; to = destination; outCh = outputChannels; process = p;
-            var d = Endpoint.Open(to); string name = d == null ? "" : Endpoint.NameOf(d); cable = Virtual.Is(name); vb = name.StartsWith("CABLE", StringComparison.OrdinalIgnoreCase);
+            var d = Endpoint.Open(to); string name = d == null ? "" : Endpoint.NameOf(d); Com.Free(d); cable = Virtual.Is(name); vb = name.StartsWith("CABLE", StringComparison.OrdinalIgnoreCase);
             thread = new Thread(Work) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "sound" }; thread.Start();
         }
 
@@ -293,7 +295,7 @@ namespace Headroom
     // Lives in the helper. Starts each pipe only while it's needed and keeps Windows' default devices in step.
     public sealed class Engine : IDisposable
     {
-        Pipe micPipe, surroundPipe; MicChain chain; Virtualizer room; PcEq eq; bool wide; Endpoint sink, headset; string micSave, output; double lastSink = -1; bool lastMute;
+        Pipe micPipe, surroundPipe; MicChain chain; Virtualizer room; PcEq eq; bool wide; Endpoint sink, headset; string micSave, output, cleanMic; double lastSink = -1; bool lastMute;
         bool micWanted, surroundWanted, linkedNow; double[] curveNow;
         public bool Active { get { return micWanted || surroundWanted; } } // true while Windows sends sound through the virtual device
         readonly Stopwatch age = Stopwatch.StartNew(); long settled;
@@ -305,7 +307,7 @@ namespace Headroom
             linkedNow = linked; curveNow = curve; bool free = !Virtual.Busy;
             bool mic = s.Mic.Any && linked && Virtual.HasCable && Endpoint.Find(true) != null;
             if (mic && micSave != s.Mic.Save()) { micSave = s.Mic.Save(); StopMic(); }
-            if (mic && !micWanted) Virtual.Take(true);
+            if (mic && !micWanted) { Virtual.Take(true); var clean = Virtual.MicOutput; cleanMic = clean == null ? null : clean.Id; }
             if (!mic) { StopMic(); Virtual.Release(true); }
             micWanted = mic;
 
@@ -330,6 +332,9 @@ namespace Headroom
             surroundWanted = sur;
         }
 
+        // Call after making the headset's microphone the default again.
+        public void Reclaim() { if (micWanted) Virtual.Take(true); }
+
         // Call about twice a second.
         public void Tick(Settings s)
         {
@@ -341,7 +346,7 @@ namespace Headroom
             if (micWanted)
             {
                 // Only listen to the mic while some app is recording from the virtual one.
-                var target = Virtual.MicOutput; bool used = target != null && Mixer.InUse(target.Id);
+                bool used = cleanMic != null && Mixer.InUse(cleanMic);
                 if (used && micPipe == null)
                 {
                     var raw = Endpoint.Find(true); var into = Virtual.MicInput;
