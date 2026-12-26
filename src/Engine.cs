@@ -101,7 +101,7 @@ namespace Headroom
         // On real headsets a second, silent stream can ask for every stream on the device.
         public static bool Fast = true; // off only in tests
         public bool Quick { get { return pacer != null || quick; } }
-        public void Prepare(string id) { if (Fast) pacer = (IAudioClient3)Open(id, 144, 0); }
+        public void Prepare(string id, int block = 144) { if (Fast) pacer = (IAudioClient3)Open(id, block, 0); }
         static IAudioClient Small(string id, int channels) { return (IAudioClient)Open(id, 144, channels); }
 
         // Opens a stream with blocks of this many frames at 48 kHz, or returns null.
@@ -156,7 +156,7 @@ namespace Headroom
         }
 
         static void Check(int hr) { if (hr < 0) throw new IOException("Audio error 0x" + hr.ToString("X8")); }
-        public void Dispose() { if (pacer != null) { pacer.Stop(); Marshal.ReleaseComObject(pacer); } client.Stop(); Marshal.ReleaseComObject(client); Ready.Dispose(); }
+        public void Dispose() { if (pacer != null) { pacer.Stop(); Marshal.ReleaseComObject(pacer); } client.Stop(); Marshal.ReleaseComObject((object)cap ?? ren); Marshal.ReleaseComObject(client); Ready.Dispose(); } // anything left open would keep the device on small blocks
     }
 
     // Joins two devices whose clocks run at slightly different speeds, by stretching the sound by up to 0.5%.
@@ -206,13 +206,13 @@ namespace Headroom
         volatile bool stop; public volatile string Problem; public int Dropouts;
         // Extra frames kept in hand. Grows when this PC can't keep up, and stays that way while Headroom runs.
         public static int Spare;
-        public static bool SmallCable; // HyperX's cable crackles when it's fed small blocks
-        readonly bool cable;
+        public static bool? SmallCable; // for tests. VB-CABLE takes small blocks cleanly, but HyperX's cable crackles
+        readonly bool cable, vb;
 
         public Pipe(string source, bool isLoopback, int inputChannels, string destination, int outputChannels, Processor p)
         {
             from = source; loopback = isLoopback; inCh = inputChannels; to = destination; outCh = outputChannels; process = p;
-            var d = Endpoint.Open(to); cable = d != null && Virtual.Is(Endpoint.NameOf(d));
+            var d = Endpoint.Open(to); string name = d == null ? "" : Endpoint.NameOf(d); cable = Virtual.Is(name); vb = name.StartsWith("CABLE", StringComparison.OrdinalIgnoreCase);
             thread = new Thread(Work) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "sound" }; thread.Start();
         }
 
@@ -230,16 +230,24 @@ namespace Headroom
 
         void Run() { while (!stop) Session(); }
 
+        // Devices that lose sound when asked for small blocks, whatever their driver claims
+        public static readonly System.Collections.Generic.List<string> Plain = new System.Collections.Generic.List<string>();
+        static bool Small(string id) { lock (Plain) return !Plain.Contains(id); }
+        // True when a second held much less than a second of sound. A wireless hiccup costs about 5%, a bad block size 25%.
+        public static bool Loses(long frames, double ms) { return frames < ms * 48 * 0.88; }
+
         void Session()
         {
             using (var cap = new AudioStream(from, inCh, false, loopback))
-            using (var ren = new AudioStream(to, outCh, true, false, cable && SmallCable))
+            using (var ren = new AudioStream(to, outCh, true, false, cable && (SmallCable ?? vb)))
             {
-                if (!loopback) cap.Prepare(from); if (!cable) ren.Prepare(to);
+                // Never for microphones: the Cloud III S accepts small blocks, then sometimes loses a quarter or half of the sound
+                if (!cable && Small(to)) ren.Prepare(to);
+                Stopwatch flow = null; long left = 0; bool watched = false;
                 int blockOut = ren.Quick ? 144 : 480; ClockBridge bridge = null;
                 float[] input = new float[4800 * inCh], one = new float[outCh], output = new float[4800 * outCh];
                 bool playing = false; var quiet = Stopwatch.StartNew(); int late = 0, gaps = 0;
-                cap.Hurry(true); cap.Start();
+                cap.Start();
                 while (!stop)
                 {
                     // Nothing playing: sleep until Windows has sound for us, and let the headset rest.
@@ -252,19 +260,25 @@ namespace Headroom
                         if (sound) quiet.Restart(); else if (!playing) continue; // apps often keep sending silence
                         if (bridge == null)
                         {
-                            int blockIn = loopback || n > 300 ? 480 : 144; // Windows copies an output only in 10 ms blocks
+                            int blockIn = loopback ? 480 : Math.Min(n, 480); // Windows copies an output only in 10 ms blocks
                             bridge = new ClockBridge(outCh, 240 + (blockIn + blockOut) / 2 + Spare, Math.Max(0, blockIn - blockOut));
                         }
                         for (int i = 0; i < n; i++) { process(input, i * inCh, one); bridge.Write(one); }
                         if (!playing) { playing = true; ren.Hurry(true); ren.Start(); }
                     }
                     if (!playing) continue;
-                    if (quiet.ElapsedMilliseconds > 5000) { playing = false; gaps += bridge.Dropouts; bridge = null; ren.Stop(); ren.Hurry(false); continue; }
+                    if (flow != null && flow.ElapsedMilliseconds > 1000)
+                    {
+                        double ms = flow.Elapsed.TotalMilliseconds; if (!cable && ren.Quick && Loses(left, ms)) { lock (Plain) Plain.Add(to); return; } // start again with normal blocks
+                        flow = null; watched = true;
+                    }
+                    if (quiet.ElapsedMilliseconds > 5000) { playing = false; flow = null; gaps += bridge.Dropouts; bridge = null; ren.Stop(); ren.Hurry(false); continue; }
                     int used, space = Math.Min(ren.Room((blockOut == 144 ? 384 : 720) + Spare, out used), output.Length / outCh);
                     if (space == 0) continue;
                     int before = bridge.Dropouts;
                     if (used == 0 && bridge.Running) { late++; Spare = Math.Min(Spare + 96, 960); }
                     bridge.Read(output, space); ren.Write(output, space);
+                    if (flow != null) left += space; else if (!watched && bridge.Running) flow = Stopwatch.StartNew();
                     if (bridge.Dropouts > before) Spare = Math.Min(Spare + 96, 960);
                     Dropouts = gaps + bridge.Dropouts + late;
                 }
