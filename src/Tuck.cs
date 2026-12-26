@@ -33,7 +33,7 @@ namespace Headroom
     // Lets a second start of Headroom bring back the window that is already open, even when it's tucked away.
     public static class Summon
     {
-        const string Name = "Local\\Headroom.Show";
+        public static string Name = "Local\\Headroom.Show"; // tests use their own
         public static EventWaitHandle Listen(Action show)
         {
             var e = new EventWaitHandle(false, EventResetMode.AutoReset, Name);

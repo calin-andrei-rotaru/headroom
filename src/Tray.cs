@@ -6,7 +6,6 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
-using Microsoft.Win32;
 
 namespace Headroom
 {
@@ -14,7 +13,7 @@ namespace Headroom
     // It's a separate small process, so the main window never has to stay open.
     public sealed class TrayIcon : Form
     {
-        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", QuitEvent = "Local\\Headroom.Tray.Quit", ReloadEvent = "Local\\Headroom.Tray.Reload";
+        const string QuitEvent = "Local\\Headroom.Tray.Quit", ReloadEvent = "Local\\Headroom.Tray.Reload";
         readonly Headset headset = new Headset(HidTransport.Find);
         readonly NotifyIcon icon = new NotifyIcon();
         readonly MenuItem mute = new MenuItem("Mute microphone");
@@ -29,19 +28,11 @@ namespace Headroom
         bool warned, asked;
         string shown;
 
-        public static bool StartsWithWindows
-        {
-            get { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue("Headroom") != null; }
-        }
-
+        // Turns the helper on, now and at every sign-in, or off altogether.
         public static void SetEnabled(bool on)
         {
-            string exe = Assembly.GetEntryAssembly().Location;
-            using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
-            {
-                if (on) k.SetValue("Headroom", "\"" + exe + "\" --tray"); else k.DeleteValue("Headroom", false);
-            }
-            if (on) Process.Start(exe, "--tray"); else Signal(QuitEvent);
+            Startup.Set(on);
+            if (on) Process.Start(Assembly.GetEntryAssembly().Location, "--tray"); else Signal(QuitEvent);
         }
 
         public static void SettingsChanged() { Signal(ReloadEvent); }
@@ -74,7 +65,9 @@ namespace Headroom
             ShowInTaskbar = false;
             var open = new MenuItem("Open Headroom", delegate { Open(); }); open.DefaultItem = true;
             mute.Click += delegate { ToggleMute(); };
-            icon.ContextMenu = new ContextMenu(new[] { open, mute, new MenuItem("Use the other microphone", delegate { OtherMic(); }), new MenuItem("-"), new MenuItem("Close until next sign-in", delegate { Application.Exit(); }) });
+            var close = new MenuItem("Close", delegate { Application.Exit(); });
+            icon.ContextMenu = new ContextMenu(new[] { open, mute, new MenuItem("Use the other microphone", delegate { OtherMic(); }), new MenuItem("-"), close });
+            icon.ContextMenu.Popup += delegate { close.Text = Startup.On ? "Close until next sign-in" : "Close"; };
             icon.DoubleClick += delegate { Open(); };
             settings.UseDevices();
             CreateHandle(); // hidden window that hears USB changes and shortcuts
