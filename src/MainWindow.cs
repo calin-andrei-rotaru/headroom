@@ -56,7 +56,7 @@ namespace Headroom
             Choices("LowBattery", "Low battery warning ", new[] { "Off", "10%", "15%", "20%", "30%" }, delegate(int i) { settings.LowBattery = levels[i]; });
             Choices("Light", "Microphone light ", new[] { "Off", "While muted", "Always" }, delegate(int i) { settings.Light = i; });
             Choices("Corner", "Light in the corner at the ", new[] { "Top left", "Top right", "Bottom left", "Bottom right" }, delegate(int i) { settings.Corner = i; });
-            OnToggle("Tray", SetTray);
+            OnToggle("Tray", SetTray); OnToggle("StartUp", SetStartUp);
             OnToggle("EqOnPc", SetEqOnPc);
             Get<Button>("PickOutput").Click += delegate { PickDevice(false); };
             Get<Button>("PickMic").Click += delegate { PickDevice(true); };
@@ -210,10 +210,11 @@ namespace Headroom
             Get<StackPanel>("DevicePanel").IsEnabled = on;
             Check("Sidetone", s.Sidetone); Check("Prompts", s.Prompts);
             foreach (var p in autoOff) p.Value.IsChecked = s.AutoOff == p.Key;
-            bool helper = live && TrayIcon.StartsWithWindows;
+            bool starts = live && Startup.On, helper = live && TrayIcon.Running;
+            Get<CheckBox>("StartUp").IsChecked = starts;
             Get<CheckBox>("Tray").IsChecked = helper;
-            Get<StackPanel>("HelperOptions").Visibility = Seen(helper || !live);
-            Get<Border>("MuteCard").Visibility = Seen(helper || !live); Get<StackPanel>("MuteButtonOptions").Visibility = Seen(model == null || model.Can(Topic.Mute));
+            Get<StackPanel>("HelperOptions").Visibility = Seen(helper || starts || !live);
+            Get<Border>("MuteCard").Visibility = Seen(helper || starts || !live); Get<StackPanel>("MuteButtonOptions").Visibility = Seen(model == null || model.Can(Topic.Mute));
             Get<CheckBox>("AutoMic").IsChecked = settings.AutoMic; Get<CheckBox>("SyncMute").IsChecked = settings.SyncMute; Get<CheckBox>("PressTwice").IsChecked = settings.PressTwice;
             Chosen("LowBattery", Array.IndexOf(levels, settings.LowBattery)); Chosen("Light", settings.Light); Chosen("Corner", settings.Corner); Get<StackPanel>("CornerPanel").Visibility = Seen(settings.Light > 0);
             Get<CheckBox>("AutoSwitch").IsChecked = settings.AutoSwitch; Get<CheckBox>("ToTray").IsChecked = settings.ToTray;
@@ -621,9 +622,18 @@ namespace Headroom
             }
         }
 
+        // Turning this on also starts the helper, since that's what Windows will start. Turning it off leaves the helper running.
+        void SetStartUp(bool on)
+        {
+            if (on && !TrayIcon.Running) { SetTray(true); return; }
+            try { Startup.Set(on); }
+            catch (Exception e) { error = "Couldn't change what starts with Windows: " + e.Message; }
+            Render();
+        }
+
         void SetTray(bool on)
         {
-            try { TrayIcon.SetEnabled(on); }
+            try { TrayIcon.SetEnabled(on); for (int i = 0; i < 30 && TrayIcon.Running != on; i++) System.Threading.Thread.Sleep(100); }
             catch (Exception e) { error = "Couldn't change the helper: " + e.Message; }
             Render();
         }

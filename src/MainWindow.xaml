@@ -392,14 +392,19 @@
             </StackPanel>
           </StackPanel></Border>
           <Border Style="{StaticResource Card}">
-            <CheckBox x:Name="ToTray" AutomationProperties.Name="Minimise to the tray">
+            <StackPanel>
+            <CheckBox x:Name="StartUp" AutomationProperties.Name="Start with Windows">
+              <StackPanel><TextBlock Text="Start with Windows"/><TextBlock Text="Headroom starts by the clock when you sign in, without opening this window." Style="{StaticResource Hint}"/></StackPanel>
+            </CheckBox>
+            <CheckBox x:Name="ToTray" Margin="0,16,0,0" AutomationProperties.Name="Minimise to the tray">
               <StackPanel><TextBlock Text="Minimise to the tray"/><TextBlock Text="Moves Headroom from the taskbar to an icon by the clock. New icons may be behind the ^ arrow." Style="{StaticResource Hint}"/></StackPanel>
             </CheckBox>
+            </StackPanel>
           </Border>
           <Border Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="Helper" Style="{StaticResource H}"/>
             <CheckBox x:Name="Tray" Margin="0,12,0,0" AutomationProperties.Name="Run the helper by the clock">
-              <StackPanel><TextBlock Text="Run the helper by the clock"/><TextBlock Text="Shows battery, starts with Windows, and unlocks shortcuts, game sounds and voice clean-up." Style="{StaticResource Hint}"/></StackPanel>
+              <StackPanel><TextBlock Text="Run the helper by the clock"/><TextBlock Text="Shows battery, and unlocks shortcuts, game sounds and voice clean-up. Also turns on Start with Windows." Style="{StaticResource Hint}"/></StackPanel>
             </CheckBox>
             <StackPanel x:Name="HelperOptions">
             <CheckBox x:Name="AutoSwitch" Margin="0,16,0,0" AutomationProperties.Name="Switch sound to the headset when it turns on">

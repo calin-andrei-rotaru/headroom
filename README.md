@@ -14,6 +14,7 @@ A small, free Windows app for **HyperX wireless headsets**. It covers most of wh
 - **Microphone:** AI noise removal (RNNoise), rumble cut, loudness levelling, softer S sounds and extra clarity.
 - **Apps and games:** app volumes, game and chat balance, and a different sound for each game.
 - **Minimise to the tray:** an optional icon by the clock, with mic mute in its menu.
+- **Start with Windows:** Headroom can start quietly by the clock when you sign in.
 - **Optional helper:** battery icon by the clock, keyboard shortcuts, and switching sound and microphone to the headset when it turns on.
 - **Mute:** match the headset's mute button with Windows, press it twice to change microphone, and see a small light on screen while you're muted.
 

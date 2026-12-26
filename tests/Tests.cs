@@ -8,7 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("0.12.0.0")] // shown in the pictures
+[assembly: System.Reflection.AssemblyVersion("0.13.0.0")] // shown in the pictures
 namespace Headroom
 {
     // Answers like the real dongle.
@@ -100,7 +100,7 @@ namespace Headroom
             if (a.Length > 0 && a[0] == "engine") { if (a.Length > 1) micOnly = true; return EngineTest(); }
             string dir = Path.Combine(Path.GetTempPath(), "headroom-test-" + Guid.NewGuid().ToString("N"));
             if (a.Length > 1 && a[0] == "shots") { Shots(a[1], dir); Console.WriteLine(passed + " passed, " + failed + " failed"); return failed; }
-            try { Packets(); Device(); Models(); Devices(); Equaliser(); Surround(); Presets(dir); Mute(dir); Safety(dir); Games(dir); if (a.Length > 0) Shots(a[0], dir); }
+            try { Packets(); Device(); Models(); Devices(); Equaliser(); Surround(); Presets(dir); Mute(dir); StartUp(dir); Safety(dir); Games(dir); if (a.Length > 0) Shots(a[0], dir); }
             finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;
@@ -350,6 +350,23 @@ namespace Headroom
                     using (var b = new System.Drawing.Bitmap(l.Width, l.Height)) { using (var g = System.Drawing.Graphics.FromImage(b)) g.CopyFromScreen(l.Location, System.Drawing.Point.Empty, b.Size); b.Save(Path.Combine(folder, "light" + i + ".png")); int c = b.Width / 2; Is(i % 2 == 0, b.GetPixel(c, c).B > 150, "corner " + i + " at " + l.Location); }
                 }
             Console.WriteLine("Light: " + passed + " passed, " + failed + " failed"); return failed;
+        }
+
+        static void StartUp(string dir)
+        {
+            string real = Startup.Root, mine = @"Software\HeadroomTest-" + Guid.NewGuid().ToString("N"); Startup.Root = mine + "\\";
+            Func<string> entry = delegate { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(mine + @"\Run")) return k == null ? null : (string)k.GetValue("Headroom"); };
+            try
+            {
+                Directory.CreateDirectory(dir); string a = Path.Combine(dir, "old place.exe"), b = Path.Combine(dir, "new place.exe"); File.WriteAllText(b, "");
+                Is(false, Startup.On, "doesn't start at first"); Startup.Repair(b); Is(null, entry(), "repair never switches it on");
+                Startup.Set(true, a); Is(true, Startup.On, "starts with Windows"); Is("\"" + a + "\" --tray", entry(), "starts by the clock, also from a folder with spaces");
+                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(mine + @"\Explorer\StartupApproved\Run")) { k.SetValue("Headroom", new byte[] { 3, 0, 0, 0 }); Is(false, Startup.On, "switched off in Task Manager"); k.SetValue("Headroom", new byte[] { 2, 0, 0, 0 }); Is(true, Startup.On, "allowed in Task Manager"); k.SetValue("Headroom", new byte[] { 3, 0, 0, 0 }); }
+                Startup.Repair(b); Is("\"" + b + "\" --tray", entry(), "follows a moved file"); Is(false, Startup.On, "but keeps Task Manager's choice"); Startup.Set(true, b); Is(true, Startup.On, "switching it on here overrules Task Manager");
+                File.WriteAllText(a, ""); Startup.Repair(a); Is("\"" + b + "\" --tray", entry(), "a second copy doesn't take over");
+                Startup.Set(false, b); Is(false, Startup.On, "switched off"); Is(null, entry(), "nothing left behind");
+            }
+            finally { Startup.Root = real; Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(mine, false); }
         }
 
         // The helper runs for days, so nothing it repeats may leave handles open.
@@ -883,7 +900,7 @@ Pipe.SmallCable = a[k].EndsWith("small"); a[k] = a[k].Replace("small", ""); Pipe
 
         static void Shots(string folder, string dir)
         {
-            Directory.CreateDirectory(folder);
+            Directory.CreateDirectory(folder); Summon.Name += ".Test";
             var app = new Application(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             foreach (string page in new[] { "Home", "Sound", "Surround", "Mic", "Apps", "Settings" }) Shot(folder, "real-" + page, dir, true, true, 960, page);
             Shot(folder, "light-Home", dir, false, true, 960, "Home");
