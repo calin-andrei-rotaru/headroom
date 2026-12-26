@@ -1,0 +1,439 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace Headroom
+{
+    // Answers like the real dongle.
+    sealed class FakeHeadset : ITransport
+    {
+        public readonly List<byte[]> Written = new List<byte[]>();
+        public bool On = true, Ignore, Closed;
+        public byte Battery = 78, Charging = 0, Mic = 0, Side = 1, Prompts = 1; public int Off = 1200;
+        readonly BlockingCollection<byte[]> outbox = new BlockingCollection<byte[]>();
+
+        public void Write(byte[] p)
+        {
+            lock (Written) Written.Add(p);
+            byte op = p[5];
+            if (p[3] == 0)
+            {
+                if (Ignore) return;
+                if (op == 0x01) Mic = p[6]; if (op == 0x0D) Side = p[6]; if (op == 0x0B) Prompts = p[6];
+                if (op == 0x4A) Off = p[6] << 8 | p[7];
+                return;
+            }
+            var r = (byte[])p.Clone();
+            if (op == 0x02) r[6] = (byte)(On ? 2 : 1);
+            else if (!On) r[6] = 0xFF;
+            else if (op == 0x06) r[6] = Battery;
+            else if (op == 0x48) r[6] = Charging;
+            else if (op == 0x04) r[6] = Mic;
+            else if (op == 0x16) r[6] = Side;
+            else if (op == 0x14) r[6] = Prompts;
+            else if (op == 0x4B) { r[6] = (byte)(Off >> 8); r[7] = (byte)Off; }
+            outbox.Add(r);
+        }
+        public void Event(byte type, byte v) { var e = new byte[64]; e[0] = 0x0D; e[1] = 2; e[2] = 3; e[4] = type; e[5] = v; outbox.Add(e); }
+        public byte[] Read() { return outbox.Take(); }
+        public void Dispose() { if (!Closed) { Closed = true; outbox.CompleteAdding(); } }
+    }
+
+    static class Tests
+    {
+        static int failed, passed;
+        static void Is(object want, object got, string what)
+        {
+            if (Equals(want, got)) { passed++; return; }
+            failed++; Console.WriteLine("FAIL " + what + ": wanted " + want + ", got " + got);
+        }
+        static string Hex(byte[] p, int n) { return BitConverter.ToString(p, 0, n).Replace("-", " "); }
+        static bool Until(Func<bool> f) { for (int i = 0; i < 300; i++) { if (f()) return true; Thread.Sleep(10); } return false; }
+
+        [STAThread]
+        static int Main(string[] a)
+        {
+            if (a.Length > 0 && a[0] == "status") return Status();
+            if (a.Length > 0 && a[0] == "live") return Live();
+            if (a.Length > 0 && a[0] == "dts") return Dts();
+            if (a.Length > 0 && a[0] == "audio") return Audio();
+            if (a.Length > 0 && a[0] == "eq") return Eq();
+            if (a.Length > 0 && a[0] == "handover") return Handover();
+            if (a.Length > 0 && a[0] == "engine") return EngineTest();
+            string dir = Path.Combine(Path.GetTempPath(), "headroom-test-" + Guid.NewGuid().ToString("N"));
+            try { Packets(); Device(); Surround(); Presets(dir); Games(dir); if (a.Length > 0) Shots(a[0], dir); }
+            finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+            Console.WriteLine(passed + " passed, " + failed + " failed");
+            return failed == 0 ? 0 : 1;
+        }
+
+        static void Packets()
+        {
+            Is("0C 02 03 01 00 06 00", Hex(Protocol.Get(0x06), 7), "battery request");
+            Is("0C 02 03 00 00 0D 01", Hex(Protocol.Set(0x0D, 1), 7), "sidetone on");
+            Is("0C 02 03 00 00 4A 04 B0", Hex(Protocol.AutoOff(1200), 8), "20 minutes");
+            Is("0C 02 03 00 00 5F 03 02 58 00", Hex(Protocol.EqBand(3, 6, false), 10), "+6 dB");
+            Is("0C 02 03 00 00 5F 09 FF 06 01", Hex(Protocol.EqBand(9, -2.5, true), 10), "-2.5 dB, last band");
+            Is("03 20", Hex(Protocol.EqBand(0, 40, false), 9).Substring(21), "gain is limited to 8 dB");
+            Is(64, Protocol.Get(6).Length, "packet length");
+            bool threw = false; try { Protocol.AutoOff(45); } catch (ArgumentOutOfRangeException) { threw = true; }
+            Is(true, threw, "odd timer values are refused");
+        }
+
+        static void Device()
+        {
+            var f = new FakeHeadset(); bool plugged = true; string fail = null;
+            var h = new Headset(delegate { return plugged ? f : null; });
+            h.Failed += delegate(string m) { fail = m; };
+            h.Refresh();
+            Is(true, Until(delegate { return h.State.AutoOff != null; }), "reads everything");
+            var s = h.State;
+            Is(78, s.Battery, "battery"); Is(false, s.MicMuted, "mic"); Is(true, s.Sidetone, "sidetone"); Is(1200, s.AutoOff, "timer");
+            lock (f.Written) Is(false, f.Written.Exists(delegate(byte[] p) { return p[3] == 0; }), "connecting changes nothing");
+            h.SetMicMute(true); Is(true, Until(delegate { return h.State.MicMuted == true; }), "mute"); Is((byte)1, f.Mic, "mute reached headset");
+            h.SetAutoOff(0); Is(true, Until(delegate { return h.State.AutoOff == 0; }), "never switch off");
+            f.Event(3, 0); Is(true, Until(delegate { return h.State.MicMuted == false; }), "button on the headset");
+            f.Event(1, 14); Is(true, Until(delegate { return h.State.Battery == 14; }), "battery event");
+            lock (f.Written) f.Written.Clear();
+            var g = new double[10]; g[2] = 3;
+            h.SetEq(g, new double[10]); Is(true, Until(delegate { lock (f.Written) return f.Written.Count == 1; }), "one slider sends one packet");
+            h.SetEq(g, null); Is(true, Until(delegate { lock (f.Written) return f.Written.Count == 11; }), "a preset sends ten");
+            lock (f.Written) Is((byte)1, f.Written[10][9], "last band is marked");
+            f.Ignore = true; h.SetPrompts(false); Is(true, Until(delegate { return fail != null; }), "refused change is reported");
+            f.Ignore = false; f.Event(12, 0); Is(true, Until(delegate { return !h.State.Linked && h.State.Dongle; }), "headset off");
+            fail = null; h.SetSidetone(false); Is(true, Until(delegate { return fail != null; }), "no silent failure when off");
+            f.Event(12, 1); Is(true, Until(delegate { return h.State.Linked && h.State.Battery == 78; }), "headset back on");
+            plugged = false; f.Dispose(); Is(true, Until(delegate { return !h.State.Dongle; }), "unplugged");
+            f = new FakeHeadset(); plugged = true; h.Refresh(); Is(true, Until(delegate { return h.State.Battery == 78; }), "plugged back in");
+            h.Dispose();
+        }
+
+        static void Surround()
+        {
+            foreach (int pair in new[] { 0, 4, 6 }) // left and right speakers must mirror each other
+            {
+                var a = new Virtualizer(0.5, 0.4); var b = new Virtualizer(0.5, 0.4); double diff = 0, near = 0, far = 0; int firstNear = -1, firstFar = -1;
+                for (int i = 0; i < 4000; i++)
+                {
+                    var x = new float[8]; var z = new float[8]; if (i == 0) { x[pair] = 0.5f; z[pair + 1] = 0.5f; }
+                    float l, r, l2, r2; a.Run(x, 0, out l, out r); b.Run(z, 0, out l2, out r2);
+                    if (i < 300) diff = Math.Max(diff, Math.Abs(l - r2) + Math.Abs(r - l2));
+                    near += l * l; far += r * r; if (firstNear < 0 && Math.Abs(l) > 1e-3) firstNear = i; if (firstFar < 0 && Math.Abs(r) > 1e-3) firstFar = i;
+                }
+                Is(true, diff < 1e-5, "left and right mirror, speaker " + pair); Is(true, near > far, "nearer ear is louder, speaker " + pair);
+                Is(true, firstFar - firstNear >= 8 && firstFar - firstNear <= 36, "nearer ear hears first, speaker " + pair + " (" + (firstFar - firstNear) + " samples)");
+            }
+            var loud = new Virtualizer(1, 1); var full = new float[8]; float peak = 0; var rnd = new Random(1);
+            for (int i = 0; i < 48000; i++) { for (int c = 0; c < 8; c++) full[c] = (float)(rnd.NextDouble() * 2 - 1); float l, r; loud.Run(full, 0, out l, out r); peak = Math.Max(peak, Math.Max(Math.Abs(l), Math.Abs(r))); }
+            Is(true, peak <= 0.971f, "never clips");
+            // Two clocks 0.1% apart, for five simulated minutes
+            var bridge = new ClockBridge(1, 720); var one = new float[1]; var block = new float[480]; double owed = 0;
+            for (int i = 0; i < 30000; i++) { owed += 480 * 1.001; while (owed >= 1) { owed--; bridge.Write(one); } bridge.Read(block, 480); }
+            Is(0, bridge.Dropouts, "clock differences are absorbed");
+        }
+
+        static void Presets(string dir)
+        {
+            var s = new Settings(dir);
+            Is(null, s.Add(new Preset("flat", false, new double[10])), "built-in names are protected");
+            Is(null, s.Add(new Preset("  ", false, new double[10])), "blank name");
+            Is("a b", s.Add(new Preset("a|b", false, 1, 2, 3, 4, 5, -6, 7, 8, 0.25, 0)).Name, "separator is cleaned");
+            s.Active = "a b"; s.Current = new double[10]; s.Save(); s.Save();
+            var r = new Settings(dir);
+            Is("a b", r.Active, "active is kept"); Is(-6.0, r.Find("a b").Gains[5], "gain is kept"); Is(0.25, r.Find("a b").Gains[8], "decimals are kept");
+            r.AutoSwitch = true; r.OwnSurround = true; r.Width = 0.8; r.Mic.Noise = 2; r.Mic.Sharp = true; r.MuteKey = 3 << 16 | 0x4D; r.Games.Add(new Game { Exe = "game", Sound = "Footsteps" }); r.Save();
+            r = new Settings(dir);
+            Is(true, r.AutoSwitch, "auto switch is kept"); Is("2,0010", r.Mic.Save(), "mic clean-up is kept"); Is(true, r.OwnSurround && r.Width == 0.8, "room is kept"); Is("Ctrl + Alt + M", Shortcut.Text(r.MuteKey), "shortcut is kept");
+            Is("Footsteps", r.FindGame("GAME").Sound, "game sound is kept"); Is(null, r.FindGame("game").Surround, "game surround stays unset");
+            double[] g; Is(true, Settings.Parse(Settings.Join(new double[] { 1, 2, 3, 4, 5, 6, 7, 8, -8, 0.5 }), out g), "sound code is read"); Is(-8.0, g[8], "sound code value");
+            Is(false, Settings.Parse("hello", out g), "bad code is refused");
+            Is("headset", Switcher.Decide(true, false, false, "spk"), "headset on: use it"); Is(null, Switcher.Decide(true, true, false, "spk"), "respects your own choice while on");
+            Is("speakers", Switcher.Decide(false, true, true, "spk"), "headset off: speakers"); Is(null, Switcher.Decide(false, true, true, null), "no known speakers"); Is(null, Switcher.Decide(false, true, false, "spk"), "already on speakers");
+            short[] tone = Sound.Burst(2); Is(0, Sound.Burst(2).Length % 8, "surround test has 8 channels"); int loud = 0, others = 0;
+            for (int i = 0; i < tone.Length; i++) { int v = Math.Abs((int)tone[i]); if (i % 8 == 2) loud = Math.Max(loud, v); else others = Math.Max(others, v); }
+            Is(0, others, "only the chosen speaker plays"); Is(true, loud > 1500 && loud < 9000, "test volume is moderate");
+            File.WriteAllText(Path.Combine(dir, "settings.txt"), "junk\npreset|x|1,2\ncurrent|99,0,0,0,0,0,0,0,0,NaN\n");
+            Is(null, new Settings(dir).Find("x"), "damaged lines are skipped");
+        }
+
+        static int Status()
+        {
+            Console.WriteLine("Imported presets: " + string.Join("; ", Ngenuity.Import().ConvertAll(delegate(Preset p) { return p.Name + " [" + string.Join(" ", p.Gains) + "]"; })));
+            Endpoint sp = Endpoint.Find(false), mi = Endpoint.Find(true);
+            Console.WriteLine("Playback: " + (sp == null ? "none" : sp.Name + ", default=" + sp.IsDefault + ", level=" + Math.Round(sp.Level)));
+            Console.WriteLine("Microphone: " + (mi == null ? "none" : mi.Name + ", level=" + Math.Round(mi.Level)));
+            Console.WriteLine("Windows default output: " + Endpoint.DefaultName());
+            Console.WriteLine("Apps: " + string.Join(", ", Mixer.Read().ConvertAll(delegate(AppVolume v) { return v.Name + " " + Math.Round(v.Level) + "%"; })));
+            try { Console.WriteLine("Surround: " + (sp == null ? "no headset" : Spatial.Read(sp.Id) + " from " + string.Join(", ", Spatial.Available(sp.Id).ConvertAll(delegate(SpatialFormat x) { return x.Name; })))); } catch (Exception e) { Console.WriteLine("DTS read failed: " + e.Message); }
+            var h = new Headset(HidTransport.Find); int raised = 0;
+            h.Failed += delegate(string m) { Console.WriteLine("Headset: " + m); };
+            h.Changed += delegate { raised++; };
+            h.Refresh(); Until(delegate { return raised > 0; });
+            var s = h.State;
+            Console.WriteLine("Dongle=" + s.Dongle + " Linked=" + s.Linked + " Battery=" + s.Battery + " Charging=" + s.Charging + " MicMuted=" + s.MicMuted + " Sidetone=" + s.Sidetone + " Prompts=" + s.Prompts + " AutoOff=" + s.AutoOff);
+            h.Dispose();
+            return 0;
+        }
+
+        static string SetDts(string id, bool on)
+        {
+            string result = "timed out"; var done = new ManualResetEvent(false);
+            Spatial.Set(id, on ? Spatial.Dts : Spatial.Off, delegate(string m) { result = m ?? "ok"; done.Set(); });
+            done.WaitOne(8000); Thread.Sleep(500);
+            return result + ", now " + Spatial.Read(id);
+        }
+
+        static double Tone(short[] x, double hz) { double re = 0, im = 0; for (int n = 0; n < x.Length; n++) { re += x[n] * Math.Cos(2 * Math.PI * hz * n / 48000); im += x[n] * Math.Sin(2 * Math.PI * hz * n / 48000); } return 2 * Math.Sqrt(re * re + im * im) / x.Length / 32768; }
+        static short[] Sine(double hz, int channels, int seconds, int only) { var p = new short[48000 * channels * seconds]; for (int n = 0; n < 48000 * seconds; n++) for (int k = 0; k < channels; k++) if (only < 0 || k == only) p[n * channels + k] = (short)(6000 * Math.Sin(2 * Math.PI * hz * n / 48000)); return p; }
+        static void Later(Action a) { var t = new Thread(delegate() { try { a(); } catch (Exception e) { Console.WriteLine("  " + e.Message); } }); t.IsBackground = true; t.Start(); }
+
+        // Milliseconds from writing a click to hearing it at the other end
+        static double Click(string to, string from)
+        {
+            using (var r = new AudioStream(to, 1, true, false)) using (var c = new AudioStream(from, 1, false, false))
+            {
+                var quiet = new float[4800]; var click = new float[480]; for (int i = 0; i < 480; i++) click[i] = (float)Math.Sin(i * 0.2) * 0.5f;
+                var buf = new float[9600]; var sum = 0.0; int heard = 0;
+                r.Start(); c.Start(); var w = System.Diagnostics.Stopwatch.StartNew(); double sent = -1; int next = 1500;
+                while (w.ElapsedMilliseconds < 5000 && heard < 5)
+                {
+                    r.Ready.WaitOne(50); int n;
+                    while ((n = c.Read(ref buf)) > 0) for (int i = 0; i < n; i++) if (sent >= 0 && Math.Abs(buf[i]) > 0.1) { sum += w.Elapsed.TotalMilliseconds - sent; heard++; sent = -1; next = (int)w.ElapsedMilliseconds + 300; }
+                    int space = r.Space; if (space < 480) continue;
+                    if (sent < 0 && w.ElapsedMilliseconds > next) { r.Write(click, 480); sent = w.Elapsed.TotalMilliseconds; space -= 480; }
+                    if (space > 0) r.Write(quiet, Math.Min(space, 4800));
+                }
+                return heard == 0 ? -1 : sum / heard;
+            }
+        }
+
+        // Sends test tones through the real virtual device. Nothing reaches your ears or uses your mic.
+        static int EngineTest()
+        {
+            var chat = Endpoint.Named(false, "NGENUITY - Chat"); var sink = Virtual.Surround; var into = Virtual.MicInput; var vmic = Virtual.MicOutput;
+            if (chat == null || sink == null || into == null || vmic == null) { Console.WriteLine("Virtual device missing"); return 1; }
+            var cpu = System.Diagnostics.Process.GetCurrentProcess();
+
+            // Mic path: a tone on an unused output stands in for the microphone.
+            float seenPeak = 0; var chain = new MicChain(new MicOptions { Rumble = true });
+            using (var p = new Pipe(chat.Id, true, 1, into.Id, 2, delegate(float[] x, int at, float[] y) { y[0] = y[1] = chain.Run(x[at]); }))
+            {
+                Later(delegate { Sound.Play(chat.Id, Sine(440, 2, 6, -1), 2); }); Thread.Sleep(900);
+                Is(false, Mixer.InUse(vmic.Id), "virtual mic is idle"); bool used = false; Later(delegate { Thread.Sleep(400); used = Mixer.InUse(vmic.Id); });
+                TimeSpan c0 = cpu.TotalProcessorTime; int drops = p.Dropouts;
+                var got = Sound.Record(vmic.Id, 4, delegate { }); cpu.Refresh();
+                double tone = Tone(got, 440), all = 0; foreach (short s in got) all += (double)s * s; all = Math.Sqrt(all / got.Length) / 32768;
+                Console.WriteLine("Mic path: tone " + tone.ToString("0.000") + " of 0.183 sent, purity " + (tone / Math.Sqrt(2) / all).ToString("0.000") + ", dropouts " + (p.Dropouts - drops) + ", CPU " + ((cpu.TotalProcessorTime - c0).TotalSeconds / 4 * 100).ToString("0.0") + "% of a thread, problem " + p.Problem);
+                Is(true, tone > 0.15, "mic path carries sound"); Is(true, used, "notices an app using the virtual mic"); Is(0, p.Dropouts - drops, "no dropouts");
+            }
+            // Delay added by the pipe: a click with and without it.
+            double direct = Click(into.Id, vmic.Id), viaPipe;
+            using (var p = new Pipe(chat.Id, true, 1, into.Id, 2, delegate(float[] x, int at, float[] y) { y[0] = y[1] = x[at]; })) viaPipe = Click(chat.Id, vmic.Id);
+            Console.WriteLine("Delay added by moving the sound: " + (viaPipe - direct).ToString("0") + " ms"); Is(true, direct > 0 && viaPipe > direct && viaPipe - direct < 120, "delay is short");
+            // Switched off by NGENUITY's sign-in task: we can bring it back
+            Endpoint.Hide(chat.Id); Thread.Sleep(300); Is(true, Endpoint.Named(false, "NGENUITY - Chat", false).Disabled, "device is off"); Endpoint.Named(false, "NGENUITY - Chat"); Is(false, Endpoint.Named(false, "NGENUITY - Chat", false).Disabled, "device is back on"); Thread.Sleep(500);
+            // Surround path: left speaker in, both ears out to a second unused output.
+            var v = new Virtualizer(0.5, 0.3); double le = 0, re = 0; double level = sink.Level;
+            try
+            {
+                using (var p = new Pipe(sink.Id, true, 8, chat.Id, 2, delegate(float[] x, int at, float[] y) { v.Run(x, at, out y[0], out y[1]); le += y[0] * y[0]; re += y[1] * y[1]; seenPeak = Math.Max(seenPeak, Math.Abs(x[at + 6])); }))
+                {
+                    Later(delegate { Sound.Play(sink.Id, Sine(1500, 8, 5, 6), 8); }); Thread.Sleep(1500);
+                    float full = seenPeak; TimeSpan c0 = cpu.TotalProcessorTime; Thread.Sleep(1500); cpu.Refresh();
+                    Console.WriteLine("Surround CPU " + ((cpu.TotalProcessorTime - c0).TotalSeconds / 1.5 * 100).ToString("0.0") + "% of a thread, dropouts " + p.Dropouts + ", problem " + p.Problem);
+                    Console.WriteLine("Left speaker is " + (10 * Math.Log10(le / re)).ToString("0.0") + " dB louder in the left ear");
+                    Is(true, le > re * 4, "left stays left");
+                    sink.Level = 20; Thread.Sleep(400); seenPeak = 0; Thread.Sleep(300);
+                    Console.WriteLine("Captured level at full volume setting " + level.ToString("0") + "%: " + full.ToString("0.000") + ", at 20%: " + seenPeak.ToString("0.000"));
+                }
+            }
+            finally { sink.Level = level; }
+            Console.WriteLine("Engine: " + passed + " passed, " + failed + " failed");
+            return failed == 0 ? 0 : 1;
+        }
+
+        // Runs the helper's engine against your real devices for a few seconds, then restores every default and volume.
+        static int Handover()
+        {
+            var sp = Endpoint.Find(false); var mi = Endpoint.Find(true); var vmic = Virtual.MicOutput; var sink = Virtual.Surround;
+            string[] before = Roles(), mics = { Endpoint.DefaultId(0, true), Endpoint.DefaultId(1, true), Endpoint.DefaultId(2, true) }; double level = sp.Level, sinkLevel = sink.Level;
+            Console.WriteLine("Default mic is " + (mics[0] == mi.Id ? "the headset" : mics[0] == vmic.Id ? "the virtual mic" : "another mic"));
+            var s = new Settings(Path.Combine(Path.GetTempPath(), "headroom-none")); s.Mic.Noise = 2; s.OwnSurround = true;
+            try
+            {
+                Endpoint.MakeDefault(sp.Id); Endpoint.MakeDefault(mi.Id);
+                using (var e = new Engine())
+                {
+                    e.Apply(s, true);
+                    Is(vmic.Id, Endpoint.DefaultId(2, true), "calls use the clean mic"); Is(sink.Id, Endpoint.DefaultId(0), "sound goes through Headroom surround");
+                    e.Tick(s); Is(false, Mixer.InUse(mi.Id), "real mic is left alone while nobody listens");
+                    int at = 0; Later(delegate { Sound.Record(vmic.Id, 3, delegate { at++; }); });
+                    bool opened = false; for (int i = 0; i < 5; i++) { Thread.Sleep(400); e.Tick(s); opened |= Mixer.InUse(mi.Id); }
+                    Is(true, opened, "real mic opens when an app listens"); Thread.Sleep(1600); e.Tick(s); e.Tick(s); Thread.Sleep(300); Is(false, Mixer.InUse(mi.Id), "and closes afterwards");
+                    sink.Level = 22; e.Tick(s); Is(22.0, Math.Round(sp.Level), "volume keys reach the headset");
+                    var cpu = System.Diagnostics.Process.GetCurrentProcess(); var c0 = cpu.TotalProcessorTime; for (int i = 0; i < 12; i++) { Thread.Sleep(500); e.Tick(s); } cpu.Refresh();
+                    Console.WriteLine("Idle with both switched on: " + ((cpu.TotalProcessorTime - c0).TotalSeconds / 6 * 100).ToString("0.0") + "% of a thread");
+                    e.Apply(s, false); Is(sp.Id, Endpoint.DefaultId(0), "headset off: sound handed back"); Is(mi.Id, Endpoint.DefaultId(0, true), "headset off: mic handed back");
+                }
+            }
+            finally
+            {
+                for (int i = 0; i < 3; i++) { if (before[i] != null) Endpoint.MakeDefault(before[i], i); if (mics[i] != null) Endpoint.MakeDefault(mics[i], i); }
+                sp.Level = level; sink.Level = sinkLevel;
+            }
+            Is(string.Join(",", before), string.Join(",", Roles()), "outputs restored"); Is(string.Join(",", mics), Endpoint.DefaultId(0, true) + "," + Endpoint.DefaultId(1, true) + "," + Endpoint.DefaultId(2, true), "mics restored"); Is(Math.Round(level), Math.Round(sp.Level), "volume restored");
+            Console.WriteLine("Handover: " + passed + " passed, " + failed + " failed");
+            return failed == 0 ? 0 : 1;
+        }
+
+        static string[] Roles() { return new[] { Endpoint.DefaultId(0), Endpoint.DefaultId(1), Endpoint.DefaultId(2) }; }
+
+        // Uses real Windows audio: switches output there and back, tries each surround format, opens the test sounds. Restores everything.
+        static int Audio()
+        {
+            var sp = Endpoint.Find(false); var mi = Endpoint.Find(true); string dir = Path.Combine(Path.GetTempPath(), "headroom-test-" + Guid.NewGuid().ToString("N"));
+            string[] before = Roles(); string format = Spatial.Read(sp.Id);
+            try
+            {
+                if (!sp.IsDefault)
+                {
+                    var sw = new Switcher(dir);
+                    sw.Update(false, true); Is(before[0], Endpoint.DefaultId(0), "headset off at start changes nothing");
+                    sw.Update(true, true); Is(sp.Id, Endpoint.DefaultId(0), "sound moves to the headset"); Is(sp.Id, Endpoint.DefaultId(2), "calls move too");
+                    sw.Update(false, true); Is(string.Join(",", before), string.Join(",", Roles()), "sound goes back");
+                }
+                Sound.Play(sp.Id, Sound.Burst(6), 8); passed++;
+                Sound.Play(sp.Id, Sound.Chime(true), 2); passed++;
+                int calls = 0; var pcm = Sound.Record(mi.Id, 1, delegate { calls++; }); Is(10, calls, "mic levels arrive"); Console.WriteLine("Mic peak " + Sound.Peak(pcm, 0, pcm.Length).ToString("0.000"));
+                foreach (var f in Spatial.Available(sp.Id))
+                {
+                    string result = "timed out"; var done = new ManualResetEvent(false);
+                    Spatial.Set(sp.Id, f.Id, delegate(string m) { result = m ?? "ok"; done.Set(); }); done.WaitOne(6000); Thread.Sleep(300);
+                    Console.WriteLine(f.Name + ": " + result + ", active=" + (Spatial.Read(sp.Id) == f.Id));
+                }
+            }
+            finally
+            {
+                var done = new ManualResetEvent(false); Spatial.Set(sp.Id, format, delegate { done.Set(); }); done.WaitOne(6000); Thread.Sleep(300);
+                for (int i = 0; i < 3; i++) if (before[i] != null && Endpoint.DefaultId(i) != before[i]) Endpoint.MakeDefault(before[i], i);
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+            Is(format, Spatial.Read(sp.Id), "surround restored"); Is(string.Join(",", before), string.Join(",", Roles()), "outputs restored");
+            Console.WriteLine("Audio: " + passed + " passed, " + failed + " failed");
+            return failed == 0 ? 0 : 1;
+        }
+
+        // Sends "Reddit EQ" to the real headset. Not restorable, so only run it when that's wanted.
+        static int Eq()
+        {
+            var p = new Settings(Settings.DefaultFolder).Find("Reddit EQ"); var h = new Headset(HidTransport.Find); h.Refresh();
+            if (p == null || !Until(delegate { return h.State.AutoOff != null; })) { Console.WriteLine("Not connected"); return 1; }
+            h.SetEq(p.Gains, null); Thread.Sleep(1000); Console.WriteLine("Sent"); h.Dispose(); return 0;
+        }
+
+        static void Games(string dir)
+        {
+            var f = new FakeHeadset(); var h = new Headset(delegate { return f; }); h.Refresh();
+            Until(delegate { return h.State.AutoOff != null; });
+            string me = System.Diagnostics.Process.GetCurrentProcess().ProcessName;
+            var s = new Settings(Path.Combine(dir, "games")); s.Games.Add(new Game { Exe = me, Sound = "Footsteps" }); s.Current = s.Find("Warm bass").Gains;
+            var w = new Window { Width = 200, Height = 80, Left = 0, Top = 0, WindowStyle = WindowStyle.ToolWindow, Title = "Headroom test" };
+            var g = new GameWatch(h, delegate { return s; });
+            lock (f.Written) f.Written.Clear();
+            w.Show(); w.Activate();
+            for (int i = 0; i < 40 && !g.Playing; i++) { w.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); Thread.Sleep(15); }
+            Console.WriteLine("Windows reported the front window by itself: " + g.Playing);
+            g.Front(new System.Windows.Interop.WindowInteropHelper(w).Handle); w.Close();
+            Is(true, g.Playing, "game noticed"); Is(true, Until(delegate { lock (f.Written) return f.Written.Count == 10; }), "game sound is sent once");
+            lock (f.Written) Is((byte)0xFE, f.Written[0][7], "it's the game's sound (-3 dB bass)");
+            g.Check(); Is(true, g.Playing, "keeps it while the game is open");
+            g.Dispose(); Is(true, Until(delegate { lock (f.Written) return f.Written.Count == 20; }), "your sound comes back");
+            lock (f.Written) Is((byte)0x01, f.Written[10][7], "it's your sound (+4 dB bass)");
+            h.Dispose();
+        }
+
+        // Only switches DTS off once re-applying "on" is known to work, so it can always be restored.
+        static int Dts()
+        {
+            string id = Endpoint.Find(false).Id;
+            Console.WriteLine("Before: " + Spatial.Read(id));
+            if (Spatial.Read(id) != Spatial.Dts) { Console.WriteLine("DTS isn't on; not touching it"); return 1; }
+            string again = SetDts(id, true); Console.WriteLine("Re-apply on: " + again);
+            if (!again.StartsWith("ok")) return 1;
+            Console.WriteLine("Off: " + SetDts(id, false));
+            string back = SetDts(id, true); Console.WriteLine("Back on: " + back);
+            return back == "ok, now " + Spatial.Dts ? 0 : 1;
+        }
+
+        // Changes each setting on the real headset for a moment, then puts it back. Leaves the equaliser alone.
+        static int Live()
+        {
+            var h = new Headset(HidTransport.Find);
+            h.Failed += delegate(string m) { Console.WriteLine("Headset: " + m); };
+            h.Refresh();
+            if (!Until(delegate { return h.State.AutoOff != null; })) { Console.WriteLine("Headset not connected"); return 1; }
+            var was = h.State;
+            bool side = was.Sidetone.Value, prompts = was.Prompts.Value, muted = was.MicMuted.Value; int off = was.AutoOff.Value;
+            int other = off == 600 ? 1800 : 600;
+            try
+            {
+                h.SetSidetone(!side); Is(true, Until(delegate { return h.State.Sidetone == !side; }), "sidetone changes");
+                h.SetPrompts(!prompts); Is(true, Until(delegate { return h.State.Prompts == !prompts; }), "voice prompts change");
+                h.SetAutoOff(other); Is(true, Until(delegate { return h.State.AutoOff == other; }), "timer changes");
+                h.SetMicMute(!muted); Is(true, Until(delegate { return h.State.MicMuted == !muted; }), "mic mute changes");
+            }
+            finally { h.SetMicMute(muted); h.SetSidetone(side); h.SetPrompts(prompts); h.SetAutoOff(off); Thread.Sleep(1500); }
+            h.Refresh(); Thread.Sleep(1500);
+            var now = h.State;
+            Is(side, now.Sidetone, "sidetone restored"); Is(prompts, now.Prompts, "prompts restored"); Is(off, now.AutoOff, "timer restored"); Is(muted, now.MicMuted, "mic restored");
+            h.Dispose();
+            Console.WriteLine("Live: " + passed + " passed, " + failed + " failed");
+            return failed == 0 ? 0 : 1;
+        }
+
+        static void Shots(string folder, string dir)
+        {
+            Directory.CreateDirectory(folder);
+            var app = new Application(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            foreach (string page in new[] { "Home", "Sound", "Surround", "Mic", "Apps", "Settings" }) Shot(folder, "real-" + page, dir, true, true, 960, page);
+            Shot(folder, "light-Home", dir, false, true, 960, "Home");
+            Shot(folder, "demo-Settings", dir, true, true, 960, "Settings");
+            Shot(folder, "demo-Room", dir, true, true, 960, "Surround");
+            foreach (string page in new[] { "Home", "Sound", "Mic" }) Shot(folder, "demo-" + page, dir, true, true, 960, page);
+            Shot(folder, "light-Sound", dir, false, true, 960, "Sound");
+            Shot(folder, "narrow-Sound", dir, true, false, 800, "Sound");
+        }
+
+        static void Shot(string folder, string name, string dir, bool dark, bool plugged, double width, string page)
+        {
+            var settings = new Settings(Path.Combine(dir, name)); settings.Games.Add(new Game { Exe = "example-game", Sound = "Footsteps" }); settings.OwnSurround = name == "demo-Room"; if (name == "demo-Room" || name == "demo-Mic") { settings.Mic.Noise = 2; settings.Mic.Rumble = true; }
+            if (plugged && !name.StartsWith("real")) { settings.Active = settings.Presets[settings.Presets.Count - 1].Name; settings.Current = settings.Presets[settings.Presets.Count - 1].Gains; }
+            var f = new FakeHeadset();
+            bool real = name.StartsWith("real"); // your actual headset and Windows audio, read only
+            var h = new Headset(real ? (Func<ITransport>)HidTransport.Find : delegate { return plugged ? f : null; });
+            var main = new MainWindow(h, settings, real, dark); var w = main.Window; main.Show(page);
+            w.Width = width; w.Height = page == "Surround" ? 960 : 700; w.Left = -4000; w.WindowStartupLocation = WindowStartupLocation.Manual; w.ShowActivated = false; w.ShowInTaskbar = false;
+            w.Show();
+            DateTime end = DateTime.Now.AddMilliseconds(900);
+            while (DateTime.Now < end) { w.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); Thread.Sleep(15); }
+            var root = (FrameworkElement)w.Content;
+            var bmp = new RenderTargetBitmap((int)root.ActualWidth + 40, (int)root.ActualHeight + 40, 96, 96, PixelFormats.Pbgra32);
+            var v = new DrawingVisual();
+            using (var c = v.RenderOpen())
+            {
+                c.DrawRectangle(w.Background, null, new Rect(0, 0, bmp.Width, bmp.Height));
+                c.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.None, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new Rect(root.Margin.Left, root.Margin.Top, root.ActualWidth, root.ActualHeight) }, null, new Rect(20, 20, root.ActualWidth, root.ActualHeight));
+            }
+            bmp.Render(v);
+            var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bmp));
+            using (var o = File.Create(Path.Combine(folder, name + ".png"))) png.Save(o);
+            w.Close(); h.Dispose();
+        }
+    }
+}
