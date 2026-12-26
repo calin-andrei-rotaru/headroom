@@ -21,6 +21,7 @@ namespace Headroom
         public bool AutoSwitch, OwnSurround;
         public string Output, Microphone; // chosen devices; null = find a HyperX headset
         public bool EqOnPc;               // shape the sound on the PC even if the headset could do it
+        public bool ToTray;               // minimising puts the window by the clock
         public bool EqAllowed;            // the user knows that the headset's old curve gets replaced
         public bool EqOff;                // playing flat for a moment, to compare
         public double Width = 0.5, Distance = 0.3; // Headroom surround, 0 to 1
@@ -97,6 +98,7 @@ namespace Headroom
             foreach (var p in Presets) if (!p.BuiltIn) s.AppendLine("preset|" + p.Name + "|" + Join(p.Gains));
             if (AutoSwitch) s.AppendLine("autoswitch");
             if (EqOnPc) s.AppendLine("eqonpc");
+            if (ToTray) s.AppendLine("totray");
             if (EqAllowed) s.AppendLine("eqallowed");
             if (EqOff) s.AppendLine("eqoff");
             if (Output != null) s.AppendLine("output|" + Output);
@@ -124,6 +126,7 @@ namespace Headroom
                 else if (f[0] == "surround" && f.Length == 4) { OwnSurround = f[1] == "1"; Width = Unit(f[2], 0.5); Distance = Unit(f[3], 0.3); }
                 else if (f[0] == "autoswitch") AutoSwitch = true;
                 else if (f[0] == "eqonpc") EqOnPc = true;
+                else if (f[0] == "totray") ToTray = true;
                 else if (f[0] == "eqallowed") EqAllowed = true;
                 else if (f[0] == "eqoff") EqOff = true;
                 else if (f[0] == "output" && f.Length == 2) Output = f[1];

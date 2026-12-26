@@ -91,7 +91,7 @@ namespace Headroom
             if (a.Length > 0 && a[0] == "blocks") return Blocks();
             if (a.Length > 0 && a[0] == "cable") return CableTone();
             if (a.Length > 0 && a[0] == "crash") return Crash();
-            if (a.Length > 0 && a[0] == "phase") return a.Length > 1 && a[1] == "quick" ? Phase(4, new[] { 0, 2 }) : a.Length > 1 ? Phase(24, new[] { 0, 2 }) : Phase(3, new[] { 0, 1, 2, 0, 1, 2, 0, 1, 2 }); if (a.Length > 0 && a[0] == "arrive") return Arrive(); if (a.Length > 0 && a[0] == "opening") return Opening(); if (a.Length > 0 && a[0] == "ends") return Ends();
+            if (a.Length > 0 && a[0] == "phase") return a.Length > 1 && a[1] == "quick" ? Phase(4, new[] { 0, 2 }) : a.Length > 1 ? Phase(24, new[] { 0, 2 }) : Phase(3, new[] { 0, 1, 2, 0, 1, 2, 0, 1, 2 }); if (a.Length > 0 && a[0] == "arrive") return Arrive(); if (a.Length > 0 && a[0] == "opening") return Opening(); if (a.Length > 0 && a[0] == "ends") return Ends(); if (a.Length > 0 && a[0] == "through") return Through();
             if (a.Length > 0 && a[0] == "handover") return Handover();
             if (a.Length > 0 && a[0] == "delay") return DelayTest(a);
             if (a.Length > 0 && a[0] == "engine") { if (a.Length > 1) micOnly = true; return EngineTest(); }
@@ -346,6 +346,16 @@ namespace Headroom
         }
 
         // Delay through the cable for small and normal blocks at either end. Another app always listens in normal blocks.
+        // With the real helper running: is the clean microphone the default, and does it carry the room? Prints levels, keeps no sound.
+        static int Through()
+        {
+            var far = Endpoint.Named(true, "CABLE Output (", false); var mi = Endpoint.Find(true); string now = Endpoint.DefaultId(0, true);
+            Console.WriteLine("Helper running: " + TrayIcon.Running + ", default mic: " + (now == far.Id ? "clean microphone" : now == mi.Id ? "headset" : "another"));
+            short[] clean = null, raw = null; var t = new Thread(delegate() { raw = Sound.Record(mi.Id, 4, delegate { }); }); t.Start(); clean = Sound.Record(far.Id, 4, delegate { }); t.Join();
+            foreach (var x in new[] { raw, clean }) { double all = 0; int zero = 0; foreach (short v in x) { all += (double)v * v; if (v == 0) zero++; } Console.WriteLine((x == raw ? "headset mic: " : "clean mic:   ") + (20 * Math.Log10(Math.Sqrt(all / x.Length) / 32768 + 1e-9)).ToString("0.0") + " dB, peak " + Sound.Peak(x, 0, x.Length).ToString("0.000") + ", " + zero * 100 / x.Length + "% empty samples"); }
+            return 0;
+        }
+
         static int Ends()
         {
             StandIn(); var into = Virtual.MicInput; var far = Virtual.MicOutput;
@@ -807,6 +817,15 @@ Pipe.SmallCable = a[k].EndsWith("small"); a[k] = a[k].Replace("small", ""); Pipe
             {
                 for (int i = 0; i < 40; i++) { w.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); Thread.Sleep(15); }
                 ((System.Windows.Controls.WrapPanel)w.FindName("QuickChips")).Children[1].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Thread.Sleep(200); lock (f.Written) Is(false, f.Written.Exists(delegate(byte[] p) { return p[3] == 0; }), "nothing changes on the headset before you agree");
+            }
+            if (name == "demo-Settings")
+            {
+                Action settle = delegate { for (int i = 0; i < 20; i++) { w.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); Thread.Sleep(15); } };
+                w.WindowState = WindowState.Minimized; settle(); Is(false, main.Tucked, "minimising stays normal while the setting is off"); w.WindowState = WindowState.Normal; settle();
+                settings.ToTray = true; w.WindowState = WindowState.Minimized; settle(); Is(true, main.Tucked && !w.IsVisible, "minimising moves the window to the tray");
+                using (Summon.Listen(delegate { w.Dispatcher.BeginInvoke(new Action(main.Untuck)); })) { Is(true, Summon.Call(), "a second start finds the window"); settle(); }
+                Is(true, !main.Tucked && w.IsVisible && w.WindowState == WindowState.Normal, "and brings it back");
+                settings.Save(); Is(true, new Settings(settings.Folder).ToTray, "the tray setting is kept"); w.Left = -4000;
             }
             DateTime end = DateTime.Now.AddMilliseconds(900);
             while (DateTime.Now < end) { w.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); Thread.Sleep(15); }

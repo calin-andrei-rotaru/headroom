@@ -13,6 +13,7 @@ A small, free Windows app for **HyperX wireless headsets**. It covers most of wh
 - **Surround:** switch between DTS Headphone:X, Dolby Atmos and Windows Sonic, or use Headroom's own surround with width and distance controls.
 - **Microphone:** AI noise removal (RNNoise), rumble cut, loudness levelling, softer S sounds and extra clarity.
 - **Apps and games:** app volumes, game and chat balance, and a different sound for each game.
+- **Minimise to the tray:** an optional icon by the clock, with mic mute in its menu.
 - **Optional helper:** battery icon by the clock, keyboard shortcuts, and switching to the headset when it turns on.
 
 | Sound | Surround |

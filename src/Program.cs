@@ -22,6 +22,7 @@ namespace Headroom
             {
                 if (!first)
                 {
+                    AllowSetForegroundWindow(-1); if (Summon.Call()) return 0;
                     IntPtr w = FindWindow(null, "Headroom");
                     if (w != IntPtr.Zero) { ShowWindow(w, 9); SetForegroundWindow(w); }
                     return 0;
@@ -32,7 +33,8 @@ namespace Headroom
                 using (var headset = new Headset(HidTransport.Find))
                 {
                     var app = new Application();
-                    app.Run(new MainWindow(headset, settings, true, null).Window);
+                    var main = new MainWindow(headset, settings, true, null);
+                    using (Summon.Listen(delegate { main.Window.Dispatcher.BeginInvoke(new Action(main.Untuck)); })) app.Run(main.Window);
                 }
                 GC.KeepAlive(one);
             }
@@ -41,6 +43,7 @@ namespace Headroom
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, string t);
         [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr w, int c);
+        [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int process);
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr w);
     }
 }
