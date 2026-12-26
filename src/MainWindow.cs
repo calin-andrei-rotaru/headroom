@@ -27,7 +27,7 @@ namespace Headroom
         readonly DispatcherTimer eqTimer = new DispatcherTimer(), audioTimer = new DispatcherTimer(), roomTimer = new DispatcherTimer();
         readonly bool live; // false in tests: leaves Windows audio settings alone
         Endpoint speaker, mic; Model model; bool present, removed; Action afterAsking;
-        bool updating, fresh, comparing, busy, offerHelper, virtualDevice;
+        bool updating, fresh, comparing, busy, offerHelper, virtualDevice, cable;
         string error, page = "Home";
 
         static readonly string[] pages = { "Home", "Sound", "Surround", "Mic", "Apps", "Settings" };
@@ -51,6 +51,7 @@ namespace Headroom
             OnToggle("EqOnPc", SetEqOnPc);
             Get<Button>("PickOutput").Click += delegate { PickDevice(false); };
             Get<Button>("PickMic").Click += delegate { PickDevice(true); };
+            Get<Button>("GetCable").Click += delegate { Launch("https://vb-audio.com/Cable/"); };
             Get<Button>("Report").Click += delegate { Launch("https://github.com/calin-andrei-rotaru/headroom/issues/new"); };
             Get<Button>("Remove").Click += delegate { Remove(); };
             Get<Button>("NoticeButton2").Click += delegate { NoticeAction2(); };
@@ -75,7 +76,7 @@ namespace Headroom
             roomTimer.Tick += delegate { roomTimer.Stop(); SaveSettings(); };
             Get<Slider>("Width").ValueChanged += delegate { if (updating) return; settings.Width = Get<Slider>("Width").Value / 100; roomTimer.Stop(); roomTimer.Start(); };
             Get<Slider>("Distance").ValueChanged += delegate { if (updating) return; settings.Distance = Get<Slider>("Distance").Value / 100; roomTimer.Stop(); roomTimer.Start(); };
-            if (live) try { virtualDevice = Virtual.Installed; if (!TrayIcon.Running) { Virtual.Release(true); Virtual.Release(false); } } catch (System.Runtime.InteropServices.COMException) { }
+            if (live) try { virtualDevice = Virtual.Installed; cable = Virtual.HasCable; if (!TrayIcon.Running) { Virtual.Release(true); Virtual.Release(false); } } catch (System.Runtime.InteropServices.COMException) { }
             Get<Button>("AddGame").Click += delegate { AddGame(); };
             Get<Button>("GameHelper").Click += delegate { SetTray(true); };
             Get<Slider>("Balance").ValueChanged += delegate { if (!updating) { Mixer.Balance(apps, Get<Slider>("Balance").Value); ShowAppLevels(); } };
@@ -197,10 +198,10 @@ namespace Headroom
             foreach (RadioButton c in Get<WrapPanel>("NoiseChips").Children) c.IsChecked = i++ == o.Noise;
             Get<CheckBox>("Rumble").IsChecked = o.Rumble; Get<CheckBox>("Level").IsChecked = o.Level;
             Get<CheckBox>("Sharp").IsChecked = o.Sharp; Get<CheckBox>("Clarity").IsChecked = o.Clarity;
-            Get<Border>("CleanCard").IsEnabled = virtualDevice || !live;
-            Get<TextBlock>("CleanHint").Text = live && !virtualDevice ? "Needs the virtual audio device that comes with NGENUITY. NGENUITY itself can stay closed."
+            Get<StackPanel>("CleanOptions").IsEnabled = cable || !live; Get<Button>("GetCable").Visibility = Seen(live && !cable);
+            Get<TextBlock>("CleanHint").Text = live && !cable ? "Needs VB-CABLE, a free virtual microphone from VB-Audio. Install it, restart your PC, then open Headroom again. HyperX's own virtual microphone hisses unless NGENUITY runs, so Headroom no longer uses it."
                 : o.Any && live && !TrayIcon.Running ? "Saved, but the helper is off, so other apps still hear your plain mic."
-                : "In Discord and games, choose the Default mic or \"NGENUITY - Microphone\". NGENUITY itself can stay closed.";
+                : "In Discord and games, choose the Default mic or \"CABLE Output\".";
         }
 
         void SaveClean()

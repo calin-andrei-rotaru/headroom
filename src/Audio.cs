@@ -65,7 +65,7 @@ namespace Headroom
         // A HyperX headset scores above 0. Their stand-alone microphones, such as the QuadCast, don't.
         public static int Score(string name, string device)
         {
-            if (name.StartsWith("NGENUITY", StringComparison.OrdinalIgnoreCase)) return 0; // the virtual device
+            if (Virtual.Is(name)) return 0;
             if (Model.From(device) != null) return 3;
             bool cloud = name.IndexOf("Cloud", StringComparison.OrdinalIgnoreCase) >= 0;
             foreach (string s in new[] { "HyperX", "Cloud II", "Cloud Alpha", "Cloud Flight", "Cloud Stinger", "Cloud Mix" })
@@ -73,7 +73,7 @@ namespace Headroom
             return 0;
         }
 
-        // Everything that's switched on and plugged in, apart from the virtual device.
+        // Everything that's switched on and plugged in, apart from virtual devices.
         public static System.Collections.Generic.List<Endpoint> All(bool microphone)
         {
             var found = new System.Collections.Generic.List<Endpoint>(); int flow = microphone ? 1 : 0, n;
@@ -85,7 +85,7 @@ namespace Headroom
             {
                 IMMDevice d; string id; if (all.Item(i, out d) != 0 || d.GetId(out id) != 0) continue;
                 string name = NameOf(d), device = Text(d, 39, "b3f8fa53-0004-438e-9003-51a46e139bfc");
-                if (name.StartsWith("NGENUITY", StringComparison.OrdinalIgnoreCase)) continue;
+                if (Virtual.Is(name)) continue;
                 object v; Guid iid = typeof(IAudioEndpointVolume).GUID;
                 if (d.Activate(ref iid, 23, IntPtr.Zero, out v) != 0) continue;
                 found.Add(new Endpoint { Id = id, Name = name, IsDefault = id == def, Picked = id == picked, IsUsb = device.IndexOf(@"USB\VID_", StringComparison.OrdinalIgnoreCase) >= 0, Match = Score(name, device), Volume = (IAudioEndpointVolume)v });

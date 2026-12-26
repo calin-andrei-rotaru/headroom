@@ -85,10 +85,13 @@ namespace Headroom
             if (a.Length > 0 && a[0] == "dts") return Dts();
             if (a.Length > 0 && a[0] == "audio") return Audio();
             if (a.Length > 0 && a[0] == "eq") return Eq();
+            if (a.Length > 0 && a[0] == "hold") return Hold();
+            if (a.Length > 0 && a[0] == "crash") return Crash();
             if (a.Length > 0 && a[0] == "handover") return Handover();
-            if (a.Length > 0 && a[0] == "delay") return DelayTest();
-            if (a.Length > 0 && a[0] == "engine") return EngineTest();
+            if (a.Length > 0 && a[0] == "delay") return DelayTest(a);
+            if (a.Length > 0 && a[0] == "engine") { if (a.Length > 2) { Pipe.Cushion = int.Parse(a[1]); Pipe.Queue = int.Parse(a[2]); micOnly = true; if (a.Length > 3) settle = int.Parse(a[3]); } return EngineTest(); }
             string dir = Path.Combine(Path.GetTempPath(), "headroom-test-" + Guid.NewGuid().ToString("N"));
+            if (a.Length > 1 && a[0] == "shots") { Shots(a[1], dir); Console.WriteLine(passed + " passed, " + failed + " failed"); return failed; }
             try { Packets(); Device(); Models(); Devices(); Equaliser(); Surround(); Presets(dir); Safety(dir); Games(dir); if (a.Length > 0) Shots(a[0], dir); }
             finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
             Console.WriteLine(passed + " passed, " + failed + " failed");
@@ -173,12 +176,14 @@ namespace Headroom
         {
             Is(3, Endpoint.Score("Headphones (HyperX Cloud III S Wireless)", @"{1}.USB\VID_03F0&PID_02CC&MI_00\7"), "known dongle"); Is(2, Endpoint.Score("Headphones (HyperX Cloud III S)", @"{1}.BTHENUM\X"), "Bluetooth"); Is(2, Endpoint.Score("Speakers (HyperX Cloud Alpha S)", @"USB\VID_0951&PID_16ED"), "wired HyperX");
             Is(0, Endpoint.Score("Microphone (HyperX QuadCast S)", @"USB\VID_03F0&PID_0F8B"), "a desk mic isn't a headset"); Is(0, Endpoint.Score("NGENUITY - Chat (HyperX Virtual Audio Device)", ""), "virtual device"); Is(0, Endpoint.Score("Speakers (Realtek)", ""), "speakers");
+            Is(0, Endpoint.Score("CABLE Output (VB-Audio Virtual Cable)", ""), "virtual cable"); Is(true, Virtual.Is("CABLE Output (VB-Audio Virtual Cable)") && !Virtual.Is("Cable headset"), "cable by name");
             Is("Arctis 7", new Endpoint { Name = "Headphones (Arctis 7)" }.Short, "short name"); Is("Cloud", new Endpoint { Name = "Cloud" }.Short, "short name without brackets");
         }
 
         static double Level(PcEq e, double hz) { var x = new float[8]; var y = new float[8]; double sum = 0; for (int i = 0; i < 48000; i++) { x[0] = (float)(0.1 * Math.Sin(2 * Math.PI * hz * i / 48000)); e.Run(x, 0, y, 8); if (i >= 24000) sum += y[0] * y[0]; } return 10 * Math.Log10(sum / 24000 / 0.005); }
         static void Equaliser()
         {
+            var tone = Sine(440.8, 1, 1, -1); Is(0, Breaks(tone, 440), "a slightly bent tone counts as whole"); Array.Clear(tone, 20000, 200); Is(true, Breaks(tone, 440) >= 1, "a 4 ms gap is noticed");
             var g = new double[10]; g[5] = 6; g[8] = -6; var e = new PcEq(g); // 1 kHz up, 8 kHz down; everything sits 3 dB lower to leave room
             double mid = Level(e, 1000), high = Level(e, 8000), low = Level(e, 60);
             Is(true, Math.Abs(mid - 3) < 0.5 && Math.Abs(high + 9) < 0.5 && Math.Abs(low + 3) < 0.5, "PC equaliser curve (" + mid.ToString("0.0") + ", " + high.ToString("0.0") + ", " + low.ToString("0.0") + " dB)");
@@ -274,6 +279,17 @@ namespace Headroom
             return result + ", now " + Spatial.Read(id);
         }
 
+        // Each sample of a pure tone follows from the two before it, whatever its exact pitch. Counts the places where that fails.
+        static string breaksAt = ""; static double usual;
+        static int Breaks(short[] x, double hz)
+        {
+            // Compared with the usual error in the same recording, because devices add a little noise of their own.
+            double c = 2 * Math.Cos(2 * Math.PI * hz / 48000); int found = 0; breaksAt = ""; var worst = new List<double>();
+            for (int at = 480; at + 480 <= x.Length; at += 480) { double m = 0; for (int i = at; i < at + 480; i++) m = Math.Max(m, Math.Abs(x[i] - c * x[i - 1] + x[i - 2])); worst.Add(m); }
+            var sorted = new List<double>(worst); sorted.Sort(); double limit = Math.Max(20, sorted[sorted.Count / 2] * 8); usual = sorted[sorted.Count / 2];
+            for (int i = 5; i < worst.Count; i++) if (worst[i] > limit) { found++; if (found < 6) breaksAt += " @" + (i / 100.0).ToString("0.00") + "s(" + worst[i].ToString("0") + ")"; }
+            return found;
+        }
         static double Tone(short[] x, double hz) { double re = 0, im = 0; for (int n = 0; n < x.Length; n++) { re += x[n] * Math.Cos(2 * Math.PI * hz * n / 48000); im += x[n] * Math.Sin(2 * Math.PI * hz * n / 48000); } return 2 * Math.Sqrt(re * re + im * im) / x.Length / 32768; }
         static short[] Sine(double hz, int channels, int seconds, int only) { var p = new short[48000 * channels * seconds]; for (int n = 0; n < 48000 * seconds; n++) for (int k = 0; k < channels; k++) if (only < 0 || k == only) p[n * channels + k] = (short)(6000 * Math.Sin(2 * Math.PI * hz * n / 48000)); return p; }
         static void Later(Action a) { var t = new Thread(delegate() { try { a(); } catch (Exception e) { Console.WriteLine("  " + e.Message); } }); t.IsBackground = true; t.Start(); }
@@ -281,7 +297,7 @@ namespace Headroom
         // Milliseconds from writing a click to hearing it at the other end
         static double Click(string to, string from)
         {
-            using (var r = new AudioStream(to, 1, true, false)) using (var c = new AudioStream(from, 1, false, false))
+            using (var r = new AudioStream(to, 1, true, false)) using (var c = new AudioStream(from, 1, false, true))
             {
                 var quiet = new float[4800]; var click = new float[480]; for (int i = 0; i < 480; i++) click[i] = (float)Math.Sin(i * 0.2) * 0.5f;
                 var buf = new float[9600]; var sum = 0.0; int heard = 0;
@@ -298,20 +314,30 @@ namespace Headroom
             }
         }
 
-        // Delay and gaps for several buffer sizes, with the processor idle and then busy on every thread.
-        static int DelayTest()
+        // Records what Windows sends to an output.
+        static short[] Hear(string id, int seconds)
         {
-            var chat = Endpoint.Named(false, "NGENUITY - Chat"); var into = Virtual.MicInput; var vmic = Virtual.MicOutput; double direct = Click(into.Id, vmic.Id);
-            foreach (var t in new[] { new[] { 720, 960 }, new[] { 240, 720 }, new[] { 120, 600 } })
+            var got = new List<short>(); var buf = new float[9600]; var w = System.Diagnostics.Stopwatch.StartNew();
+            using (var c = new AudioStream(id, 1, false, true)) { c.Start(); while (got.Count < seconds * 48000 && w.ElapsedMilliseconds < seconds * 1000 + 1500) { c.Ready.WaitOne(50); int n; while ((n = c.Read(ref buf)) > 0) for (int i = 0; i < n; i++) got.Add((short)(buf[i] * 32767)); } }
+            return got.ToArray();
+        }
+
+        // Delay and breaks in a tone for several buffer sizes ("240,960 ..."), with the processor idle and then busy on every thread.
+        // Breaks are counted in what comes out at the far end, so gaps inside Windows show up too.
+        static int DelayTest(string[] a)
+        {
+            var chat = Endpoint.Named(false, "NGENUITY - Chat"); var into = Endpoint.Named(false, "NGENUITY - Microphone Mix"); double direct = Click(into.Id, into.Id);
+            for (int k = 1; k < a.Length; k++)
             {
-                Pipe.Cushion = t[0]; Pipe.Queue = t[1]; var line = "Cushion " + t[0] / 48.0 + " ms, queue " + t[1] / 48.0 + " ms:";
+                string[] t = a[k].Split(','); Pipe.Cushion = int.Parse(t[0]); Pipe.Queue = int.Parse(t[1]); var line = "Cushion " + Pipe.Cushion / 48.0 + " ms, queue " + Pipe.Queue / 48.0 + " ms:";
                 foreach (bool busy in new[] { false, true })
                 {
                     bool stop = false; if (busy) for (int i = 0; i < Environment.ProcessorCount; i++) new Thread(delegate() { double x = 1; while (!Volatile.Read(ref stop)) x = Math.Sqrt(x + 1); }) { IsBackground = true }.Start();
                     using (var p = new Pipe(chat.Id, true, 1, into.Id, 2, delegate(float[] x, int at, float[] y) { y[0] = y[1] = x[at]; }))
                     {
-                        double d = Click(chat.Id, vmic.Id) - direct; int start = p.Dropouts; Later(delegate { Sound.Play(chat.Id, Sine(440, 2, 5, -1), 2); }); Thread.Sleep(5000);
-                        line += (busy ? " | busy " : " idle ") + d.ToString("0") + " ms, gaps " + start + "+" + (p.Dropouts - start);
+                        double d = Click(chat.Id, into.Id) - direct; Later(delegate { Sound.Play(chat.Id, Sine(440, 2, 5, -1), 2); }); Thread.Sleep(900);
+                        var got = Hear(into.Id, 3); int breaks = Breaks(got, 440);
+                        line += (busy ? " | busy " : " idle ") + d.ToString("0") + " ms, breaks " + breaks + breaksAt;
                     }
                     Volatile.Write(ref stop, true);
                 }
@@ -321,27 +347,28 @@ namespace Headroom
         }
 
         // Sends test tones through the real virtual device. Nothing reaches your ears or uses your mic.
+        static bool micOnly; static int settle;
         static int EngineTest()
         {
-            var chat = Endpoint.Named(false, "NGENUITY - Chat"); var sink = Virtual.Surround; var into = Virtual.MicInput; var vmic = Virtual.MicOutput;
-            if (chat == null || sink == null || into == null || vmic == null) { Console.WriteLine("Virtual device missing"); return 1; }
+            var chat = Endpoint.Named(false, "NGENUITY - Chat"); var sink = Virtual.Surround; var into = Endpoint.Named(false, "NGENUITY - Microphone Mix");
+            if (chat == null || sink == null || into == null) { Console.WriteLine("Virtual device missing"); return 1; }
             var cpu = System.Diagnostics.Process.GetCurrentProcess();
 
             // Mic path: a tone on an unused output stands in for the microphone.
             float seenPeak = 0; var chain = new MicChain(new MicOptions { Rumble = true });
             using (var p = new Pipe(chat.Id, true, 1, into.Id, 2, delegate(float[] x, int at, float[] y) { y[0] = y[1] = chain.Run(x[at]); }))
             {
-                Later(delegate { Sound.Play(chat.Id, Sine(440, 2, 6, -1), 2); }); Thread.Sleep(900);
-                Is(false, Mixer.InUse(vmic.Id), "virtual mic is idle"); bool used = false; Later(delegate { Thread.Sleep(400); used = Mixer.InUse(vmic.Id); });
+                Later(delegate { Sound.Play(chat.Id, Sine(440, 2, 6 + settle, -1), 2); }); Thread.Sleep(900 + settle * 1000);
                 TimeSpan c0 = cpu.TotalProcessorTime; int drops = p.Dropouts;
-                var got = Sound.Record(vmic.Id, 4, delegate { }); cpu.Refresh();
+                var got = Hear(into.Id, 4); cpu.Refresh();
                 double tone = Tone(got, 440), all = 0; foreach (short s in got) all += (double)s * s; all = Math.Sqrt(all / got.Length) / 32768;
-                Console.WriteLine("Mic path: tone " + tone.ToString("0.000") + " of 0.183 sent, purity " + (tone / Math.Sqrt(2) / all).ToString("0.000") + ", dropouts " + (p.Dropouts - drops) + ", CPU " + ((cpu.TotalProcessorTime - c0).TotalSeconds / 4 * 100).ToString("0.0") + "% of a thread, problem " + p.Problem);
-                Is(true, tone > 0.15, "mic path carries sound"); Is(true, used, "notices an app using the virtual mic"); Is(0, p.Dropouts - drops, "no dropouts");
+                Console.WriteLine("Mic path: tone " + tone.ToString("0.000") + " of 0.183 sent, purity " + (tone / Math.Sqrt(2) / all).ToString("0.000") + ", breaks " + Breaks(got, 440) + breaksAt + " (usual error " + usual.ToString("0") + "), dropouts " + (p.Dropouts - drops) + ", CPU " + ((cpu.TotalProcessorTime - c0).TotalSeconds / 4 * 100).ToString("0.0") + "% of a thread, problem " + p.Problem);
+                Is(true, tone > 0.15, "mic path carries sound"); Is(0, Breaks(got, 440), "the tone arrives unbroken"); Is(0, p.Dropouts - drops, "no dropouts");
             }
+            if (micOnly) return failed;
             // Delay added by the pipe: a click with and without it.
-            double direct = Click(into.Id, vmic.Id), viaPipe;
-            using (var p = new Pipe(chat.Id, true, 1, into.Id, 2, delegate(float[] x, int at, float[] y) { y[0] = y[1] = x[at]; })) viaPipe = Click(chat.Id, vmic.Id);
+            double direct = Click(into.Id, into.Id), viaPipe;
+            using (var p = new Pipe(chat.Id, true, 1, into.Id, 2, delegate(float[] x, int at, float[] y) { y[0] = y[1] = x[at]; })) viaPipe = Click(chat.Id, into.Id);
             Console.WriteLine("Delay added by moving the sound: " + (viaPipe - direct).ToString("0") + " ms"); Is(true, direct > 0 && viaPipe > direct && viaPipe - direct < 120, "delay is short");
             // Switched off by NGENUITY's sign-in task: we can bring it back
             Endpoint.Hide(chat.Id); Thread.Sleep(300); Is(true, Endpoint.Named(false, "NGENUITY - Chat", false).Disabled, "device is off"); Endpoint.Named(false, "NGENUITY - Chat"); Is(false, Endpoint.Named(false, "NGENUITY - Chat", false).Disabled, "device is back on"); Thread.Sleep(500);
@@ -361,13 +388,32 @@ namespace Headroom
                 }
             }
             finally { sink.Level = level; }
+            // PC equaliser: eight channels in and out, to the unused output and then, silenced, to the real headset.
+            var gains = new double[10]; gains[2] = 6; gains[7] = 4;
+            foreach (var target in new[] { chat, Endpoint.Find(false) })
+            {
+                if (target == null) continue; bool silent = target.Id != chat.Id; var eq = new PcEq(gains); float peak = 0;
+                using (var p = new Pipe(sink.Id, true, 8, target.Id, 8, delegate(float[] x, int at, float[] y) { eq.Run(x, at, y, 8); peak = Math.Max(peak, Math.Abs(y[4])); if (silent) Array.Clear(y, 0, 8); }))
+                {
+                    Later(delegate { Sound.Play(sink.Id, Sine(1500, 8, 3, 4), 8); }); Thread.Sleep(1200); int gaps = p.Dropouts; TimeSpan c0 = cpu.TotalProcessorTime; Thread.Sleep(1500); cpu.Refresh();
+                    Console.WriteLine("PC equaliser to " + (silent ? "the headset" : "an unused output") + ": CPU " + ((cpu.TotalProcessorTime - c0).TotalSeconds / 1.5 * 100).ToString("0.0") + "% of a thread, peak " + peak.ToString("0.00") + ", problem " + p.Problem);
+                    Is(true, peak > 0.02 && p.Problem == null, "PC equaliser carries sound"); Is(gaps, p.Dropouts, "PC equaliser has no gaps");
+                }
+                Thread.Sleep(600);
+            }
             Console.WriteLine("Engine: " + passed + " passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;
         }
 
         // Runs the helper's engine against your real devices for a few seconds, then restores every default and volume.
+        static void StandIn()
+        {
+            Virtual.Marker = Path.Combine(Path.GetTempPath(), "headroom-test-mic.txt"); if (!Virtual.HasCable) { Virtual.CableIn = "NGENUITY - Microphone Mix"; Virtual.CableOut = "NGENUITY - Microphone ("; Endpoint.Named(true, Virtual.CableOut); Endpoint.Named(false, Virtual.CableIn); }
+        }
+
         static int Handover()
         {
+            StandIn();
             var sp = Endpoint.Find(false); var mi = Endpoint.Find(true); var vmic = Virtual.MicOutput; var sink = Virtual.Surround;
             string[] before = Roles(), mics = { Endpoint.DefaultId(0, true), Endpoint.DefaultId(1, true), Endpoint.DefaultId(2, true) }; double level = sp.Level, sinkLevel = sink.Level;
             Console.WriteLine("Default mic is " + (mics[0] == mi.Id ? "the headset" : mics[0] == vmic.Id ? "the virtual mic" : "another mic"));
@@ -397,6 +443,35 @@ namespace Headroom
             Is(string.Join(",", before), string.Join(",", Roles()), "outputs restored"); Is(string.Join(",", mics), Endpoint.DefaultId(0, true) + "," + Endpoint.DefaultId(1, true) + "," + Endpoint.DefaultId(2, true), "mics restored"); Is(Math.Round(level), Math.Round(sp.Level), "volume restored");
             Console.WriteLine("Handover: " + passed + " passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;
+        }
+
+        // Takes over the sound like the helper does, then waits to be crashed by the test below.
+        static int Hold()
+        {
+            StandIn();
+            var s = new Settings(Path.Combine(Path.GetTempPath(), "headroom-none")); s.Mic.Noise = 2; s.OwnSurround = true;
+            var e = new Engine(); e.Apply(s, true, null); Console.WriteLine("ready"); Console.ReadLine(); Environment.FailFast("Headroom crash test"); return 0;
+        }
+
+        static int Crash()
+        {
+            StandIn();
+            var sp = Endpoint.Find(false); var mi = Endpoint.Find(true); string[] before = Roles(), mics = { Endpoint.DefaultId(0, true), Endpoint.DefaultId(1, true), Endpoint.DefaultId(2, true) }; double level = sp.Level;
+            try
+            {
+                Endpoint.MakeDefault(sp.Id); Endpoint.MakeDefault(mi.Id);
+                foreach (bool crash in new[] { true, false })
+                {
+                    var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(System.Reflection.Assembly.GetEntryAssembly().Location, "hold") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true });
+                    p.StandardOutput.ReadLine(); Is(Virtual.Surround.Id, Endpoint.DefaultId(0), "sound was taken over"); Is(Virtual.MicOutput.Id, Endpoint.DefaultId(0, true), "mic was taken over");
+                    bool restart = false; var w = new Thread(delegate() { restart = Guardian.Wait(p.Id.ToString()); }); w.Start(); if (crash) Thread.Sleep(21000); else Thread.Sleep(300);
+                    var t = System.Diagnostics.Stopwatch.StartNew(); if (crash) p.StandardInput.WriteLine(); else p.Kill(); w.Join(20000);
+                    Console.WriteLine((crash ? "Crash" : "Ended in Task Manager") + ": repaired after " + t.ElapsedMilliseconds + " ms, restart=" + restart);
+                    Is(sp.Id, Endpoint.DefaultId(0), "sound is back on the headset"); Is(mi.Id, Endpoint.DefaultId(0, true), "mic is back"); Is(crash, restart, "only restarts after a crash");
+                }
+            }
+            finally { for (int i = 0; i < 3; i++) { if (before[i] != null) Endpoint.MakeDefault(before[i], i); if (mics[i] != null) Endpoint.MakeDefault(mics[i], i); } sp.Level = level; }
+            Is(string.Join(",", before), string.Join(",", Roles()), "outputs restored"); Console.WriteLine("Crash: " + passed + " passed, " + failed + " failed"); return failed == 0 ? 0 : 1;
         }
 
         static string[] Roles() { return new[] { Endpoint.DefaultId(0), Endpoint.DefaultId(1), Endpoint.DefaultId(2) }; }
@@ -514,6 +589,8 @@ namespace Headroom
             Shot(folder, "demo-Room", dir, true, true, 960, "Surround");
             foreach (string page in new[] { "Home", "Sound", "Mic" }) Shot(folder, "demo-" + page, dir, true, true, 960, page);
             Shot(folder, "light-Sound", dir, false, true, 960, "Sound");
+            Shot(folder, "ask-Home", dir, true, true, 960, "Home"); Shot(folder, "none-Home", dir, true, false, 960, "Home");
+            foreach (string page in new[] { "Home", "Settings" }) Shot(folder, "other-" + page, dir, false, true, 960, page);
             Shot(folder, "narrow-Sound", dir, true, false, 800, "Sound");
         }
 
@@ -521,12 +598,19 @@ namespace Headroom
         {
             var settings = new Settings(Path.Combine(dir, name)); settings.Games.Add(new Game { Exe = "example-game", Sound = "Footsteps" }); settings.OwnSurround = name == "demo-Room"; if (name == "demo-Room" || name == "demo-Mic") { settings.Mic.Noise = 2; settings.Mic.Rumble = true; }
             if (plugged && !name.StartsWith("real")) { settings.Active = settings.Presets[settings.Presets.Count - 1].Name; settings.Current = settings.Presets[settings.Presets.Count - 1].Gains; }
+            if (name.StartsWith("ask")) { settings.Current = null; settings.Active = null; settings.EqAllowed = false; }
             var f = new FakeHeadset();
             bool real = name.StartsWith("real"); // your actual headset and Windows audio, read only
-            var h = new Headset(real ? (Func<ITransport>)HidTransport.Find : delegate { return plugged ? f : null; });
+            var other = new FakeModel(Headroom.Model.From("vid_03f0&pid_098d"), 4, "21 BB 03 00", "21 BB 03 02", "21 BB 0B 00", "21 BB 0B 62", "21 BB 0C 00", "21 BB 0C 00", "21 BB 0A 00", "21 BB 0A 00", "21 BB 05 00", "21 BB 05 01", "21 BB 09 00", "21 BB 09 01", "21 BB 07 00", "21 BB 07 1E");
+            var h = new Headset(real ? (Func<ITransport>)HidTransport.Find : delegate { return !plugged ? null : name.StartsWith("other") ? other : (ITransport)f; });
             var main = new MainWindow(h, settings, real, dark); var w = main.Window; main.Show(page);
-            w.Width = width; w.Height = page == "Surround" ? 960 : 700; w.Left = -4000; w.WindowStartupLocation = WindowStartupLocation.Manual; w.ShowActivated = false; w.ShowInTaskbar = false;
+            w.Width = width; w.Height = page == "Surround" ? 960 : page == "Settings" ? 1300 : 700; w.Left = -4000; w.WindowStartupLocation = WindowStartupLocation.Manual; w.ShowActivated = false; w.ShowInTaskbar = false;
             w.Show();
+            if (name.StartsWith("ask"))
+            {
+                for (int i = 0; i < 40; i++) { w.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); Thread.Sleep(15); }
+                ((System.Windows.Controls.WrapPanel)w.FindName("QuickChips")).Children[1].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Thread.Sleep(200); lock (f.Written) Is(false, f.Written.Exists(delegate(byte[] p) { return p[3] == 0; }), "nothing changes on the headset before you agree");
+            }
             DateTime end = DateTime.Now.AddMilliseconds(900);
             while (DateTime.Now < end) { w.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); Thread.Sleep(15); }
             var root = (FrameworkElement)w.Content;

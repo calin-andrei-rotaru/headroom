@@ -3,6 +3,7 @@ param([switch]$Test, [switch]$Bench)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+if (-not (Test-Path "$net\csc.exe")) { $net = "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319" } # 32-bit Windows
 $wpf = "$net\WPF"
 $meta = "$env:WINDIR\System32\WinMetadata"
 $facade = (Get-ChildItem "$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\System.Runtime" -Recurse -Filter System.Runtime.dll | Select-Object -First 1).FullName
@@ -26,7 +27,7 @@ if (-not (Test-Path $ico)) {
 $refs = "$wpf\PresentationFramework.dll", "$wpf\PresentationCore.dll", "$wpf\WindowsBase.dll", "$wpf\UIAutomationTypes.dll",
     "$net\System.Xaml.dll", "$net\System.Web.Extensions.dll", "$net\System.Runtime.WindowsRuntime.dll", $facade,
     "$meta\Windows.Media.winmd", "$meta\Windows.Foundation.winmd" | ForEach-Object { "/r:$_" }
-$common = @('/nologo', '/optimize+', '/platform:x64', '/warn:4', "/res:$root\src\MainWindow.xaml,MainWindow.xaml", "/res:$root\src\rnnoise.bin,rnnoise.bin") + $refs
+$common = @('/nologo', '/optimize+', '/platform:anycpu', '/warn:4', "/res:$root\src\MainWindow.xaml,MainWindow.xaml", "/res:$root\src\rnnoise.bin,rnnoise.bin") + $refs
 $lib = Get-ChildItem "$root\src\*.cs" | Where-Object Name -ne 'Program.cs' | ForEach-Object FullName
 
 & "$net\csc.exe" @common /target:winexe "/win32icon:$ico" "/out:$root\Headroom.exe" $lib "$root\src\Program.cs"
@@ -38,7 +39,7 @@ if ($Test) {
     if ($LASTEXITCODE) { throw 'Tests failed' }
 }
 if ($Bench) {
-    & "$net\csc.exe" /nologo /optimize+ /platform:x64 "/out:$root\tests\Bench.exe" "/r:$wpf\System.Speech.dll" "$root\tests\Bench.cs" "$root\src\Dsp.cs" "$root\src\Rnn.cs" "/res:$root\src\rnnoise.bin,rnnoise.bin"
+    & "$net\csc.exe" /nologo /optimize+ /platform:anycpu "/out:$root\tests\Bench.exe" "/r:$wpf\System.Speech.dll" "$root\tests\Bench.cs" "$root\src\Dsp.cs" "$root\src\Rnn.cs" "/res:$root\src\rnnoise.bin,rnnoise.bin"
     if ($LASTEXITCODE) { throw 'Benchmark build failed' }
     & "$root\tests\Bench.exe"
 }

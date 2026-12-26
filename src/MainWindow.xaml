@@ -304,6 +304,8 @@
           <Border x:Name="CleanCard" Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="Clean up my voice" Style="{StaticResource H}"/>
             <TextBlock x:Name="CleanHint" Style="{StaticResource Hint}" Margin="0,2,0,0"/>
+            <Button x:Name="GetCable" Content="Get VB-CABLE" HorizontalAlignment="Left" Margin="0,12,0,0" Visibility="Collapsed"/>
+            <StackPanel x:Name="CleanOptions">
             <TextBlock Text="Remove background noise" Margin="0,16,0,8"/>
             <WrapPanel x:Name="NoiseChips" Margin="0,0,0,-8"/>
             <CheckBox x:Name="Rumble" Margin="0,16,0,0" AutomationProperties.Name="Cut low rumble">
@@ -318,6 +320,7 @@
             <CheckBox x:Name="Clarity" Margin="0,16,0,0" AutomationProperties.Name="Extra clarity">
               <StackPanel><TextBlock Text="Extra clarity"/><TextBlock Text="Brings speech forward in a busy game." Style="{StaticResource Hint}"/></StackPanel>
             </CheckBox>
+            </StackPanel>
           </StackPanel></Border>
           <Border x:Name="MicTestCard" Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="How do I sound?" Style="{StaticResource H}"/>

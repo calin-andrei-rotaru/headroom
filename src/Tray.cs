@@ -228,15 +228,21 @@ namespace Headroom
     {
         public static void Run(string pid)
         {
-            int id, code; if (!int.TryParse(pid, out id)) return;
+            if (Wait(pid)) Process.Start(Assembly.GetEntryAssembly().Location, "--tray");
+        }
+
+        // Returns true when the helper crashed and should be started again.
+        public static bool Wait(string pid)
+        {
+            int id, code; if (!int.TryParse(pid, out id)) return false;
             var began = Stopwatch.StartNew();
             try { using (var p = Process.GetProcessById(id)) { var keep = p.Handle; p.WaitForExit(); code = p.ExitCode; } }
             catch (ArgumentException) { code = -1; } // already gone
-            if (code == 0) return; // closed properly, and tidied up by itself
+            if (code == 0) return false; // closed properly, and tidied up by itself
             var s = new Settings(Settings.DefaultFolder); s.UseDevices();
             Restore();
             // 1 means someone ended it in Task Manager. After a crash within seconds, don't get stuck in a loop.
-            if (code != 1 && began.Elapsed.TotalSeconds > 20) Process.Start(Assembly.GetEntryAssembly().Location, "--tray");
+            return code != 1 && began.Elapsed.TotalSeconds > 20;
         }
 
         public static void Restore()
@@ -265,7 +271,7 @@ namespace Headroom
         public static void DeleteFiles(string folder)
         {
             if (!Directory.Exists(folder)) return;
-            foreach (string f in new[] { "settings.txt", "settings.txt.new", "speakers.txt" }) File.Delete(Path.Combine(folder, f));
+            foreach (string f in new[] { "settings.txt", "settings.txt.new", "speakers.txt", "microphone.txt" }) File.Delete(Path.Combine(folder, f));
             if (Directory.GetFileSystemEntries(folder).Length == 0) Directory.Delete(folder);
         }
     }
