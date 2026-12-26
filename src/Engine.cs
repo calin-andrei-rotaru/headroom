@@ -77,6 +77,8 @@ namespace Headroom
         }
 
         public int Space { get { int used; Check(client.GetCurrentPadding(out used)); return size - used; } }
+        // Frames to write so that no more than this many wait to be played
+        public int Room(int queue) { int used; Check(client.GetCurrentPadding(out used)); return Math.Max(0, Math.Min(size, queue) - used); }
 
         public void Write(float[] buf, int frames)
         {
@@ -99,9 +101,10 @@ namespace Headroom
     // Joins two devices whose clocks run at slightly different speeds, by stretching the sound by up to 0.5%.
     public sealed class ClockBridge
     {
-        readonly float[] ring; readonly int channels, frames, target; long written; double read, average; bool filling = true;
+        readonly float[] ring; readonly int channels, frames; int target; long written; double read, average; bool filling = true;
         public ClockBridge(int channelCount, int targetFrames) { channels = channelCount; target = targetFrames; frames = 16384; ring = new float[frames * channels]; average = target; }
         public int Dropouts;
+        public int Target { get { return target; } }
 
         public void Write(float[] frame) // one frame
         {
@@ -118,7 +121,7 @@ namespace Headroom
             double step = 1 + Math.Max(-0.005, Math.Min(0.005, (average - target) / target * 0.01));
             for (int i = 0; i < count; i++)
             {
-                if (filling || written - read < 4) { if (!filling) { filling = true; Dropouts++; } for (int c = 0; c < channels; c++) output[o++] = 0; continue; }
+                if (filling || written - read < 4) { if (!filling) { filling = true; Dropouts++; target = Math.Min(target + 240, 1440); /* this PC needs a bigger cushion */ } for (int c = 0; c < channels; c++) output[o++] = 0; continue; }
                 long whole = (long)read; float f = (float)(read - whole);
                 for (int c = 0; c < channels; c++)
                 {
@@ -137,6 +140,7 @@ namespace Headroom
         public delegate void Processor(float[] input, int at, float[] output);
         readonly string from, to; readonly bool loopback; readonly int inCh, outCh; readonly Processor process; readonly Thread thread;
         volatile bool stop; public volatile string Problem; public int Dropouts;
+        public static int Cushion = 240, Queue = 600; // frames kept between the devices, and waiting to be played
 
         public Pipe(string source, bool isLoopback, int inputChannels, string destination, int outputChannels, Processor p)
         {
@@ -158,10 +162,11 @@ namespace Headroom
 
         void Run()
         {
+            int cushion = Cushion;
             using (var cap = new AudioStream(from, inCh, false, loopback))
             using (var ren = new AudioStream(to, outCh, true, false))
             {
-                var bridge = new ClockBridge(outCh, 720); // 15 ms
+                var bridge = new ClockBridge(outCh, cushion);
                 float[] input = new float[4800 * inCh], one = new float[outCh], output = new float[4800 * outCh];
                 bool playing = false; var quiet = Stopwatch.StartNew();
                 cap.Start();
@@ -178,9 +183,9 @@ namespace Headroom
                         if (!playing) { playing = true; ren.Start(); }
                     }
                     if (!playing) continue;
-                    if (quiet.ElapsedMilliseconds > 3000) { playing = false; ren.Stop(); bridge = new ClockBridge(outCh, 720); continue; }
-                    int space = Math.Min(ren.Space, output.Length / outCh);
-                    if (space > 0) { bridge.Read(output, space); ren.Write(output, space); Dropouts = bridge.Dropouts; }
+                    if (quiet.ElapsedMilliseconds > 3000) { playing = false; ren.Stop(); bridge = new ClockBridge(outCh, cushion); continue; }
+                    int space = Math.Min(ren.Room(Queue), output.Length / outCh);
+                    if (space > 0) { bridge.Read(output, space); ren.Write(output, space); cushion = bridge.Target; Dropouts = bridge.Dropouts; }
                 }
             }
         }

@@ -68,109 +68,17 @@ namespace Headroom
         }
     }
 
-    // Noise removal without a neural network. It learns the steady background in each of 512 narrow bands and turns
-    // those bands down (log-spectral MMSE gain), then uses a voice detector to duck short non-voice sounds such as key clicks.
-    public sealed class NoiseRemover
-    {
-        const int N = 1024, Hop = 256, Bins = N / 2 + 1, Look = 2; // Look: hops of extra delay so word starts aren't clipped
-        public const int Delay = N + Look * Hop;
-        readonly Fft fft = new Fft(N);
-        readonly float[] window = new float[N], input = new float[N], overlap = new float[N], re = new float[N], im = new float[N];
-        readonly float[] noise = new float[Bins], presence = new float[Bins], previous = new float[Bins], gain = new float[Bins];
-        readonly float[][] heldRe = new float[Look + 1][], heldIm = new float[Look + 1][];
-        readonly float[] low = new float[N / 6];
-        readonly float[] queue = new float[Hop]; int fill, frames, slot, loudRun, hold; float duck = 1;
-        public int Strength = 2;
-
-        public NoiseRemover()
-        {
-            for (int i = 0; i < N; i++) window[i] = (float)Math.Sqrt(0.5 - 0.5 * Math.Cos(2 * Math.PI * i / N)) * 0.70710678f;
-            for (int i = 0; i <= Look; i++) { heldRe[i] = new float[Bins]; heldIm[i] = new float[Bins]; }
-        }
-
-        public float Run(float x)
-        {
-            float y = queue[fill]; input[N - Hop + fill] = x;
-            if (++fill == Hop) { Frame(); fill = 0; }
-            return y;
-        }
-
-        void Frame()
-        {
-            for (int i = 0; i < N; i++) { re[i] = input[i] * window[i]; im[i] = 0; }
-            fft.Run(re, im, false);
-            float floor = Strength == 1 ? 0.25f : 0.07f; // -12 or -23 dB
-            double voiceBand = 0, lowBand = 0, noiseBand = 0.13; // 0.13 is about -60 dB, so near-silence never counts as loud
-            for (int k = 0; k < Bins; k++)
-            {
-                float p = re[k] * re[k] + im[k] * im[k] + 1e-12f;
-                if (frames < 8) noise[k] += (p - noise[k]) / (frames + 1);
-                // How likely is speech in this band? (Gerkmann and Hendriks, 2012; assumes speech is about 15 dB over noise)
-                double post = Math.Min(p / noise[k], 1000), h1 = 1 / (1 + 32.6 * Math.Exp(-post * 0.9693));
-                presence[k] = (float)(0.97 * presence[k] + 0.03 * h1);
-                if (presence[k] > 0.99) h1 = Math.Min(h1, 0.99);
-                noise[k] = (float)(0.93 * noise[k] + 0.07 * ((1 - h1) * p + h1 * noise[k]));
-                // Ephraim-Malah log-spectral gain with decision-directed smoothing
-                post = Math.Min(p / noise[k], 1000);
-                double prior = Math.Max(0.98 * previous[k] / noise[k] + 0.02 * Math.Max(post - 1, 0), 0.003), v = prior / (1 + prior) * post;
-                double e1 = v < 0.1 ? -2.31 * Math.Log10(Math.Max(v, 1e-6)) - 0.6 : v < 1 ? -1.544 * Math.Log10(v) + 0.166 : Math.Pow(10, -0.52 * v - 0.26);
-                float g = (float)Math.Min(1, prior / (1 + prior) * Math.Exp(0.5 * e1));
-                previous[k] = g * g * p;
-                gain[k] = Math.Max(g, floor);
-                if (k >= 4 && k < 86) { voiceBand += p; noiseBand += noise[k]; if (k < 22) lowBand += p; }
-                heldRe[slot][k] = re[k] * gain[k]; heldIm[slot][k] = im[k] * gain[k];
-            }
-            if (frames < 8) frames++;
-
-            // Voice detector: pitched, or loud for longer than a click lasts.
-            bool loud = voiceBand > noiseBand * 4;
-            loudRun = loud ? loudRun + 1 : 0;
-            if (loud && lowBand > voiceBand * 0.15 && Pitched()) hold = 38; // about 200 ms
-            else if (loudRun >= 9) hold = Math.Max(hold, 10);
-            else if (hold > 0) hold--;
-            float target = hold > 0 ? 1 : Strength == 1 ? 0.5f : 0.12f;
-            duck += (target - duck) * (target > duck ? 0.6f : 0.12f);
-
-            slot = (slot + 1) % (Look + 1); // now the oldest frame
-            for (int k = 0; k < Bins; k++) { re[k] = heldRe[slot][k] * duck; im[k] = heldIm[slot][k] * duck; }
-            for (int k = 1; k < N / 2; k++) { re[N - k] = re[k]; im[N - k] = -im[k]; }
-            fft.Run(re, im, true);
-            for (int i = 0; i < N; i++) overlap[i] += re[i] * window[i];
-            Array.Copy(overlap, queue, Hop);
-            Array.Copy(overlap, Hop, overlap, 0, N - Hop); Array.Clear(overlap, N - Hop, Hop);
-            Array.Copy(input, Hop, input, 0, N - Hop);
-        }
-
-        // Looks for a repeating pitch between 75 and 400 Hz in the last 43 ms, at 8 kHz.
-        bool Pitched()
-        {
-            int m = N / 6; float f1 = 0, f2 = 0;
-            for (int i = 0; i < m; i++)
-            {
-                float s = 0; for (int j = 0; j < 6; j++) s += input[i * 6 + j + 2]; f1 += 0.42f * (s - f1); f2 += 0.42f * (f1 - f2); low[i] = f2; // keeps roughly the lowest 700 Hz
-            }
-            float best = 0;
-            for (int lag = 20; lag <= 106; lag++)
-            {
-                float a = 0, b = 0, c = 0;
-                for (int i = lag; i < m; i++) { a += low[i] * low[i - lag]; b += low[i] * low[i]; c += low[i - lag] * low[i - lag]; }
-                float r = a / (float)Math.Sqrt(b * c + 1e-12f); if (r > best) best = r;
-            }
-            return best > 0.7f;
-        }
-    }
-
     // The whole microphone chain, one sample at a time.
     public sealed class MicChain
     {
-        readonly NoiseRemover noise = new NoiseRemover();
+        readonly Rnn noise = new Rnn();
         readonly Biquad rumble1 = new Biquad().HighPass(85, 0.54), rumble2 = new Biquad().HighPass(85, 1.31), clarity = new Biquad().Peak(3800, 0.8, 4);
         readonly Biquad hiss = new Biquad().HighPass(5500, 0.707);
         float level, comp = 1, sss, all, soft = 1, limit = 1; int tick; MicOptions o;
 
         public MicChain(MicOptions options) { Options = options; }
-        public MicOptions Options { set { noise.Strength = value.Noise; o = value; } }
-        public int DelaySamples { get { return o.Noise > 0 ? NoiseRemover.Delay : 0; } }
+        public MicOptions Options { set { noise.Floor = value.Noise == 1 ? 0.2f : 0.03f; /* -14 or -30 dB */ o = value; } }
+        public int DelaySamples { get { return o.Noise > 0 ? Rnn.Delay : 0; } }
 
         public float Run(float x)
         {

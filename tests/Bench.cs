@@ -38,6 +38,18 @@ static class Bench
         double g = sy / ss, e = 0; for (int i = 0; i + d < y.Length; i++) if (act[i]) { double q = y[i + d] - g * s[i]; e += q * q; }
         return Db(g * g * ss) - Db(e);
     }
+    // How clearly the voice comes through in the 15 ms after each key click that lands on speech
+    static double AtClicks(float[] s, float[] y, int d, System.Collections.Generic.List<int> clicks)
+    {
+        double sum = 0; int n = 0;
+        foreach (int at in clicks)
+        {
+            if (at + 720 + d >= y.Length) continue; double ss = 0, e = 0;
+            for (int i = at; i < at + 720; i++) { ss += s[i] * s[i]; double q = y[i + d] - s[i]; e += q * q; }
+            if (Db(ss / 720) < -35) continue; sum += Math.Max(-20, Math.Min(35, Db(ss) - Db(e))); n++;
+        }
+        return sum / Math.Max(1, n);
+    }
     static double Pause(float[] y, int d, bool[] act) { double e = 0; int n = 0; for (int i = R; i + d < y.Length; i++) if (!act[i]) { e += y[i + d] * y[i + d]; n++; } return Db(e / n); }
     static double Power(float[] y, int d, bool[] act) { double e = 0; int n = 0; for (int i = 0; i + d < y.Length; i++) if (act[i]) { e += y[i + d] * y[i + d]; n++; } return Db(e / n); }
 
@@ -46,22 +58,24 @@ static class Bench
         float[] s = Speech(); bool[] act = Active(s); var rnd = new Random(3);
         var fan = new float[s.Length]; double b = 0, c = 0;
         for (int i = 0; i < fan.Length; i++) { double w = rnd.NextDouble() * 2 - 1; b += 0.03 * (w - b); c += 0.3 * (w - c); fan[i] = (float)(0.10 * b + 0.012 * c + 0.004 * Math.Sin(i * 2 * Math.PI * 120 / R)); }
-        var keys = new float[s.Length];
+        var keys = new float[s.Length]; var clicks = new System.Collections.Generic.List<int>();
         for (int at = 5000; at < keys.Length - 4000; at += 4000 + rnd.Next(7000))
         {
-            double f1 = 1500 + rnd.Next(3000), amp = 0.08 + 0.12 * rnd.NextDouble();
+            clicks.Add(at); double f1 = 1500 + rnd.Next(3000), amp = 0.08 + 0.12 * rnd.NextDouble();
             for (int i = 0; i < 2400; i++) { double t = i / (double)R; keys[at + i] += (float)(amp * (0.6 * (rnd.NextDouble() * 2 - 1) * Math.Exp(-t * 500) + 0.4 * Math.Sin(2 * Math.PI * f1 * t) * Math.Exp(-t * 180))); }
         }
         Console.WriteLine("Speech length " + (s.Length / (double)R).ToString("0.0") + " s, speech level " + Power(s, 0, act).ToString("0.0") + " dB");
+        // The model starts with a 24 Hz low cut that shifts timing slightly, so compare against speech that went through the same filter
+        var clean = new float[s.Length]; double h0 = 0, h1 = 0; for (int i = 0; i < s.Length; i++) { double o = s[i] + h0; h0 = h1 - 2.0 * s[i] + 1.99599 * o; h1 = s[i] - 0.996 * o; clean[i] = (float)o; }
         foreach (string kind in new[] { "clean", "fan", "keys", "both" })
         {
             var x = (float[])s.Clone(); for (int i = 0; i < x.Length; i++) { if (kind == "fan" || kind == "both") x[i] += fan[i]; if (kind == "keys" || kind == "both") x[i] += keys[i]; }
-            Console.WriteLine(kind.PadRight(6) + " before: SDR " + Sdr(s, x, 0, act).ToString("0.0") + ", pauses " + Pause(x, 0, act).ToString("0.0") + " dB");
+            Console.WriteLine(kind.PadRight(6) + " before: SDR " + Sdr(s, x, 0, act).ToString("0.0") + ", pauses " + Pause(x, 0, act).ToString("0.0") + " dB, at clicks " + AtClicks(s, x, 0, clicks).ToString("0.0"));
             foreach (int strength in new[] { 1, 2 })
             {
                 var m = new MicChain(new MicOptions { Noise = strength }); var y = new float[x.Length]; int d = m.DelaySamples;
                 for (int i = 0; i < x.Length; i++) y[i] = m.Run(x[i]);
-                Console.WriteLine("       strength " + strength + ": SDR " + Sdr(s, y, d, act).ToString("0.0") + ", pauses " + Pause(y, d, act).ToString("0.0") + " dB, speech level " + Power(y, d, act).ToString("0.0"));
+                Console.WriteLine("       strength " + strength + ": SDR " + Sdr(clean, y, d, act).ToString("0.0") + ", pauses " + Pause(y, d, act).ToString("0.0") + " dB, speech level " + Power(y, d, act).ToString("0.0") + ", at clicks " + AtClicks(clean, y, d, clicks).ToString("0.0"));
             }
         }
         var full = new MicChain(new MicOptions { Noise = 2, Rumble = true, Level = true, Sharp = true, Clarity = true }); float max = 0; var sw = Stopwatch.StartNew(); int runs = 5;

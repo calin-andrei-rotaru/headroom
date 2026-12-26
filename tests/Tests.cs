@@ -65,6 +65,7 @@ namespace Headroom
             if (a.Length > 0 && a[0] == "audio") return Audio();
             if (a.Length > 0 && a[0] == "eq") return Eq();
             if (a.Length > 0 && a[0] == "handover") return Handover();
+            if (a.Length > 0 && a[0] == "delay") return DelayTest();
             if (a.Length > 0 && a[0] == "engine") return EngineTest();
             string dir = Path.Combine(Path.GetTempPath(), "headroom-test-" + Guid.NewGuid().ToString("N"));
             try { Packets(); Device(); Surround(); Presets(dir); Games(dir); if (a.Length > 0) Shots(a[0], dir); }
@@ -211,6 +212,28 @@ namespace Headroom
                 }
                 return heard == 0 ? -1 : sum / heard;
             }
+        }
+
+        // Delay and gaps for several buffer sizes, with the processor idle and then busy on every thread.
+        static int DelayTest()
+        {
+            var chat = Endpoint.Named(false, "NGENUITY - Chat"); var into = Virtual.MicInput; var vmic = Virtual.MicOutput; double direct = Click(into.Id, vmic.Id);
+            foreach (var t in new[] { new[] { 720, 960 }, new[] { 240, 720 }, new[] { 120, 600 } })
+            {
+                Pipe.Cushion = t[0]; Pipe.Queue = t[1]; var line = "Cushion " + t[0] / 48.0 + " ms, queue " + t[1] / 48.0 + " ms:";
+                foreach (bool busy in new[] { false, true })
+                {
+                    bool stop = false; if (busy) for (int i = 0; i < Environment.ProcessorCount; i++) new Thread(delegate() { double x = 1; while (!Volatile.Read(ref stop)) x = Math.Sqrt(x + 1); }) { IsBackground = true }.Start();
+                    using (var p = new Pipe(chat.Id, true, 1, into.Id, 2, delegate(float[] x, int at, float[] y) { y[0] = y[1] = x[at]; }))
+                    {
+                        double d = Click(chat.Id, vmic.Id) - direct; int start = p.Dropouts; Later(delegate { Sound.Play(chat.Id, Sine(440, 2, 5, -1), 2); }); Thread.Sleep(5000);
+                        line += (busy ? " | busy " : " idle ") + d.ToString("0") + " ms, gaps " + start + "+" + (p.Dropouts - start);
+                    }
+                    Volatile.Write(ref stop, true);
+                }
+                Console.WriteLine(line);
+            }
+            return 0;
         }
 
         // Sends test tones through the real virtual device. Nothing reaches your ears or uses your mic.
