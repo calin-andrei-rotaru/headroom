@@ -67,11 +67,20 @@ namespace Headroom
     sealed class AudioStream : IDisposable
     {
         public readonly AutoResetEvent Ready = new AutoResetEvent(false);
-        readonly IAudioClient client; readonly IAudioCaptureClient cap; readonly IAudioRenderClient ren; readonly int channels, size;
+        readonly IAudioClient client; IAudioClient3 pacer; bool hurrying, quick; readonly IAudioCaptureClient cap; readonly IAudioRenderClient ren; readonly int channels, size;
 
-        public AudioStream(string id, int channelCount, bool render, bool loopback)
+        // direct: small blocks on this stream itself, which virtual cables need. Falls back to a normal stream.
+        public AudioStream(string id, int channelCount, bool render, bool loopback, bool direct = false)
         {
             channels = channelCount;
+            if (direct && Fast && (client = Small(id, channelCount)) != null)
+            {
+                quick = true;
+                Check(client.SetEventHandle(Ready.SafeWaitHandle.DangerousGetHandle())); Check(client.GetBufferSize(out size));
+                object s; Guid g = render ? typeof(IAudioRenderClient).GUID : typeof(IAudioCaptureClient).GUID; Check(client.GetService(ref g, out s));
+                if (render) ren = (IAudioRenderClient)s; else cap = (IAudioCaptureClient)s;
+                return;
+            }
             IMMDevice d = Endpoint.Open(id); object o; Guid iid = typeof(IAudioClient).GUID;
             if (d == null) throw new IOException("Audio device not found");
             Check(d.Activate(ref iid, 23, IntPtr.Zero, out o)); client = (IAudioClient)o;
@@ -88,6 +97,35 @@ namespace Headroom
         public void Start() { Check(client.Start()); }
         public void Stop() { client.Stop(); client.Reset(); }
 
+        // Windows moves sound in 10 ms blocks unless an app on the device asks for less, where the driver allows it.
+        // On real headsets a second, silent stream can ask for every stream on the device.
+        public static bool Fast = true; // off only in tests
+        public bool Quick { get { return pacer != null || quick; } }
+        public void Prepare(string id) { if (Fast) pacer = (IAudioClient3)Open(id, 144, 0); }
+        static IAudioClient Small(string id, int channels) { return (IAudioClient)Open(id, 144, channels); }
+
+        // Opens a stream with blocks of this many frames at 48 kHz, or returns null.
+        static object Open(string id, int block, int channels)
+        {
+            object o; Guid iid = typeof(IAudioClient3).GUID; IntPtr format = IntPtr.Zero; int normal, step, min, max; var d = Endpoint.Open(id); bool ok = false;
+            if (d == null || d.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) return null;
+            var c = (IAudioClient3)o;
+            try
+            {
+                if (c.GetMixFormat(out format) != 0 || c.GetSharedModeEnginePeriod(format, out normal, out step, out min, out max) != 0 || min >= normal || step < 1) return null;
+                int rate = Marshal.ReadInt32(format, 4); if (channels > 0 && (rate != 48000 || Marshal.ReadInt16(format, 2) != channels || Marshal.ReadInt16(format, 14) != 32)) return null;
+                int want = Math.Max(min, (int)((long)block * rate / 48000)); want = (want + step - 1) / step * step;
+                ok = want < normal && c.InitializeSharedAudioStream(channels > 0 ? 0x00040000 : 0, want, format, IntPtr.Zero) == 0;
+                return ok ? c : null;
+            }
+            finally { if (format != IntPtr.Zero) Marshal.FreeCoTaskMem(format); if (!ok) Marshal.ReleaseComObject(c); }
+        }
+        public void Hurry(bool on)
+        {
+            if (pacer == null || on == hurrying) return;
+            hurrying = on; if (on) pacer.Start(); else pacer.Stop();
+        }
+
         // Returns the number of frames copied, 0 when nothing is waiting.
         public int Read(ref float[] buf)
         {
@@ -101,7 +139,7 @@ namespace Headroom
 
         public int Space { get { int used; Check(client.GetCurrentPadding(out used)); return size - used; } }
         // Frames to write so that no more than this many wait to be played
-        public int Room(int queue) { int used; Check(client.GetCurrentPadding(out used)); return Math.Max(0, Math.Min(size, queue) - used); }
+        public int Room(int queue, out int used) { Check(client.GetCurrentPadding(out used)); return Math.Max(0, Math.Min(size, queue) - used); }
 
         public void Write(float[] buf, int frames)
         {
@@ -118,15 +156,18 @@ namespace Headroom
         }
 
         static void Check(int hr) { if (hr < 0) throw new IOException("Audio error 0x" + hr.ToString("X8")); }
-        public void Dispose() { client.Stop(); Marshal.ReleaseComObject(client); Ready.Dispose(); }
+        public void Dispose() { if (pacer != null) { pacer.Stop(); Marshal.ReleaseComObject(pacer); } client.Stop(); Marshal.ReleaseComObject(client); Ready.Dispose(); }
     }
 
     // Joins two devices whose clocks run at slightly different speeds, by stretching the sound by up to 0.5%.
     public sealed class ClockBridge
     {
         readonly float[] ring; readonly int channels, frames; int target; long written; double read, average; bool filling = true;
-        public ClockBridge(int channelCount, int targetFrames) { channels = channelCount; target = targetFrames; frames = 16384; ring = new float[frames * channels]; average = target; }
+        // burst: how much more arrives at once than leaves. We start just after a delivery, so half of it is extra for now.
+        readonly int extra;
+        public ClockBridge(int channelCount, int targetFrames, int burst = 0) { extra = burst / 2; channels = channelCount; target = targetFrames; frames = 16384; ring = new float[frames * channels]; average = target; }
         public int Dropouts;
+        public bool Running { get { return !filling; } }
         public int Target { get { return target; } }
 
         public void Write(float[] frame) // one frame
@@ -139,12 +180,12 @@ namespace Headroom
         public void Read(float[] output, int count)
         {
             double have = written - read; int o = 0;
-            if (filling && have >= target + count) { filling = false; read = written - target - count; average = target; have = written - read; }
+            if (filling && have >= target + count + extra) { filling = false; read = written - target - count - extra; average = target; have = written - read; }
             average += (have - count - average) * 0.02;
             double step = 1 + Math.Max(-0.005, Math.Min(0.005, (average - target) * 0.000014)); // gentle, so the pitch never wavers
             for (int i = 0; i < count; i++)
             {
-                if (filling || written - read < 4) { if (!filling) { filling = true; Dropouts++; target = Math.Min(target + 240, 1440); /* this PC needs a bigger cushion */ } for (int c = 0; c < channels; c++) output[o++] = 0; continue; }
+                if (filling || written - read < 4) { if (!filling) { filling = true; Dropouts++; target = Math.Min(target + 96, 1440); /* this PC needs a bigger cushion */ } for (int c = 0; c < channels; c++) output[o++] = 0; continue; }
                 long whole = (long)read; float f = (float)(read - whole);
                 for (int c = 0; c < channels; c++)
                 {
@@ -163,11 +204,15 @@ namespace Headroom
         public delegate void Processor(float[] input, int at, float[] output);
         readonly string from, to; readonly bool loopback; readonly int inCh, outCh; readonly Processor process; readonly Thread thread;
         volatile bool stop; public volatile string Problem; public int Dropouts;
-        public static int Cushion = 480, Queue = 720; // frames kept between the devices, and waiting to be played
+        // Extra frames kept in hand. Grows when this PC can't keep up, and stays that way while Headroom runs.
+        public static int Spare;
+        public static bool SmallCable; // HyperX's cable crackles when it's fed small blocks
+        readonly bool cable;
 
         public Pipe(string source, bool isLoopback, int inputChannels, string destination, int outputChannels, Processor p)
         {
             from = source; loopback = isLoopback; inCh = inputChannels; to = destination; outCh = outputChannels; process = p;
+            var d = Endpoint.Open(to); cable = d != null && Virtual.Is(Endpoint.NameOf(d));
             thread = new Thread(Work) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "sound" }; thread.Start();
         }
 
@@ -183,16 +228,18 @@ namespace Headroom
             }
         }
 
-        void Run()
+        void Run() { while (!stop) Session(); }
+
+        void Session()
         {
-            int cushion = Cushion;
             using (var cap = new AudioStream(from, inCh, false, loopback))
-            using (var ren = new AudioStream(to, outCh, true, false))
+            using (var ren = new AudioStream(to, outCh, true, false, cable && SmallCable))
             {
-                var bridge = new ClockBridge(outCh, cushion);
+                if (!loopback) cap.Prepare(from); if (!cable) ren.Prepare(to);
+                int blockOut = ren.Quick ? 144 : 480; ClockBridge bridge = null;
                 float[] input = new float[4800 * inCh], one = new float[outCh], output = new float[4800 * outCh];
-                bool playing = false; var quiet = Stopwatch.StartNew();
-                cap.Start();
+                bool playing = false; var quiet = Stopwatch.StartNew(); int late = 0, gaps = 0;
+                cap.Hurry(true); cap.Start();
                 while (!stop)
                 {
                     // Nothing playing: sleep until Windows has sound for us, and let the headset rest.
@@ -201,14 +248,25 @@ namespace Headroom
                     int n;
                     while ((n = cap.Read(ref input)) > 0)
                     {
-                        quiet.Restart();
+                        bool sound = false; for (int i = 0; i < n * inCh && !sound; i++) sound = input[i] != 0;
+                        if (sound) quiet.Restart(); else if (!playing) continue; // apps often keep sending silence
+                        if (bridge == null)
+                        {
+                            int blockIn = loopback || n > 300 ? 480 : 144; // Windows copies an output only in 10 ms blocks
+                            bridge = new ClockBridge(outCh, 240 + (blockIn + blockOut) / 2 + Spare, Math.Max(0, blockIn - blockOut));
+                        }
                         for (int i = 0; i < n; i++) { process(input, i * inCh, one); bridge.Write(one); }
-                        if (!playing) { playing = true; ren.Start(); }
+                        if (!playing) { playing = true; ren.Hurry(true); ren.Start(); }
                     }
                     if (!playing) continue;
-                    if (quiet.ElapsedMilliseconds > 3000) { playing = false; ren.Stop(); bridge = new ClockBridge(outCh, cushion); continue; }
-                    int space = Math.Min(ren.Room(Queue), output.Length / outCh);
-                    if (space > 0) { bridge.Read(output, space); ren.Write(output, space); cushion = bridge.Target; Dropouts = bridge.Dropouts; }
+                    if (quiet.ElapsedMilliseconds > 5000) { playing = false; gaps += bridge.Dropouts; bridge = null; ren.Stop(); ren.Hurry(false); continue; }
+                    int used, space = Math.Min(ren.Room((blockOut == 144 ? 384 : 720) + Spare, out used), output.Length / outCh);
+                    if (space == 0) continue;
+                    int before = bridge.Dropouts;
+                    if (used == 0 && bridge.Running) { late++; Spare = Math.Min(Spare + 96, 960); }
+                    bridge.Read(output, space); ren.Write(output, space);
+                    if (bridge.Dropouts > before) Spare = Math.Min(Spare + 96, 960);
+                    Dropouts = gaps + bridge.Dropouts + late;
                 }
             }
         }
@@ -312,6 +370,29 @@ namespace Headroom
         [PreserveSig] int Reset();
         [PreserveSig] int SetEventHandle(IntPtr e);
         [PreserveSig] int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+    }
+    // Windows 10 and later: smaller blocks of sound for less delay, where the device allows it.
+    [ComImport, Guid("7ED4EE07-8E67-4CD4-8C1A-2B7A5987AD42"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioClient3
+    {
+        [PreserveSig] int Initialize(int mode, int flags, long buffer, long period, [MarshalAs(UnmanagedType.LPArray)] byte[] format, IntPtr session);
+        [PreserveSig] int GetBufferSize(out int frames);
+        [PreserveSig] int GetStreamLatency(out long t);
+        [PreserveSig] int GetCurrentPadding(out int frames);
+        [PreserveSig] int IsFormatSupported(int mode, [MarshalAs(UnmanagedType.LPArray)] byte[] format, out IntPtr closest);
+        [PreserveSig] int GetMixFormat(out IntPtr format);
+        [PreserveSig] int GetDevicePeriod(out long a, out long b);
+        [PreserveSig] int Start();
+        [PreserveSig] int Stop();
+        [PreserveSig] int Reset();
+        [PreserveSig] int SetEventHandle(IntPtr e);
+        [PreserveSig] int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+        [PreserveSig] int IsOffloadCapable(int category, out int capable);
+        [PreserveSig] int SetClientProperties(IntPtr p);
+        [PreserveSig] int GetBufferSizeLimits(IntPtr format, int events, out long min, out long max);
+        [PreserveSig] int GetSharedModeEnginePeriod(IntPtr format, out int normal, out int step, out int min, out int max);
+        [PreserveSig] int GetCurrentSharedModeEnginePeriod(out IntPtr format, out int period);
+        [PreserveSig] int InitializeSharedAudioStream(int flags, int period, IntPtr format, IntPtr session);
     }
     [ComImport, Guid("C8ADBD64-E71E-48A0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IAudioCaptureClient

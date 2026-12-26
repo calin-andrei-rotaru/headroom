@@ -118,7 +118,7 @@ namespace Headroom
             return en.GetDefaultAudioEndpoint(flow, 0, out d) == 0 && d.GetId(out id) == 0 ? id : null;
         }
 
-        static string NameOf(IMMDevice d) { return Text(d, 14); }
+        internal static string NameOf(IMMDevice d) { return Text(d, 14); }
 
         // Role 0 is normal sound, 1 is media, 2 is calls.
         public static string DefaultId(int role, bool microphone = false)

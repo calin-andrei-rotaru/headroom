@@ -86,10 +86,13 @@ namespace Headroom
             if (a.Length > 0 && a[0] == "audio") return Audio();
             if (a.Length > 0 && a[0] == "eq") return Eq();
             if (a.Length > 0 && a[0] == "hold") return Hold();
+            if (a.Length > 0 && a[0] == "periods") return Periods();
+            if (a.Length > 0 && a[0] == "blocks") return Blocks();
+            if (a.Length > 0 && a[0] == "cable") return Cable();
             if (a.Length > 0 && a[0] == "crash") return Crash();
             if (a.Length > 0 && a[0] == "handover") return Handover();
             if (a.Length > 0 && a[0] == "delay") return DelayTest(a);
-            if (a.Length > 0 && a[0] == "engine") { if (a.Length > 2) { Pipe.Cushion = int.Parse(a[1]); Pipe.Queue = int.Parse(a[2]); micOnly = true; if (a.Length > 3) settle = int.Parse(a[3]); } return EngineTest(); }
+            if (a.Length > 0 && a[0] == "engine") { if (a.Length > 1) micOnly = true; return EngineTest(); }
             string dir = Path.Combine(Path.GetTempPath(), "headroom-test-" + Guid.NewGuid().ToString("N"));
             if (a.Length > 1 && a[0] == "shots") { Shots(a[1], dir); Console.WriteLine(passed + " passed, " + failed + " failed"); return failed; }
             try { Packets(); Device(); Models(); Devices(); Equaliser(); Surround(); Presets(dir); Safety(dir); Games(dir); if (a.Length > 0) Shots(a[0], dir); }
@@ -295,9 +298,9 @@ namespace Headroom
         static void Later(Action a) { var t = new Thread(delegate() { try { a(); } catch (Exception e) { Console.WriteLine("  " + e.Message); } }); t.IsBackground = true; t.Start(); }
 
         // Milliseconds from writing a click to hearing it at the other end
-        static double Click(string to, string from)
+        static double Click(string to, string from, bool copy = true)
         {
-            using (var r = new AudioStream(to, 1, true, false)) using (var c = new AudioStream(from, 1, false, true))
+            using (var r = new AudioStream(to, 1, true, false)) using (var c = new AudioStream(from, 1, false, copy))
             {
                 var quiet = new float[4800]; var click = new float[480]; for (int i = 0; i < 480; i++) click[i] = (float)Math.Sin(i * 0.2) * 0.5f;
                 var buf = new float[9600]; var sum = 0.0; int heard = 0;
@@ -314,6 +317,67 @@ namespace Headroom
             }
         }
 
+        // The block sizes each device allows. Opens nothing.
+        static int Periods()
+        {
+            foreach (bool m in new[] { false, true }) foreach (string id in Ids(m))
+            {
+                object o; Guid iid = typeof(IAudioClient3).GUID; var d = Endpoint.Open(id); if (d == null || d.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) continue;
+                var c = (IAudioClient3)o; IntPtr f; c.GetMixFormat(out f); int n, s, lo, hi; int hr = c.GetSharedModeEnginePeriod(f, out n, out s, out lo, out hi); long a, b; c.GetDevicePeriod(out a, out b);
+                Console.WriteLine((m ? "in  " : "out ") + Endpoint.NameOf(d).PadRight(60) + " " + System.Runtime.InteropServices.Marshal.ReadInt32(f, 4) + " Hz, " + System.Runtime.InteropServices.Marshal.ReadInt16(f, 2) + " ch, normal " + n + ", step " + s + ", min " + lo + ", max " + hi + " frames, exclusive min " + b / 10000.0 + " ms" + (hr == 0 ? "" : " 0x" + hr.ToString("X")));
+            }
+            return 0;
+        }
+
+        // A tone straight into the cable, with normal and small blocks: what does its far end hear?
+        static int Cable()
+        {
+            StandIn(); var into = Virtual.MicInput; var far = Virtual.MicOutput;
+            foreach (int queue in new[] { 0, 288, 480, 960 }) foreach (bool readSmall in new[] { false, true })
+            {
+                bool small = queue != 0; bool stop = false; int dry = 0; int size = 0; AudioStream.Fast = true;
+                var t = new Thread(delegate()
+                {
+                    using (var r = new AudioStream(into.Id, 2, true, false, small))
+                    {
+                        var b = new float[9600]; long at = 0; bool first = true; r.Start(); size = r.Space;
+                        while (!Volatile.Read(ref stop)) { r.Ready.WaitOne(50); int used, n = r.Room(small ? queue : 720, out used); if (used == 0 && !first) dry++; first = false; for (int i = 0; i < n; i++, at++) b[i * 2] = b[i * 2 + 1] = (float)(0.183 * Math.Sin(2 * Math.PI * 440 * at / 48000)); if (n > 0) r.Write(b, n); }
+                    }
+                }) { Priority = ThreadPriority.Highest }; t.Start(); Thread.Sleep(500);
+                var got = new List<short>(); using (var c = new AudioStream(far.Id, 2, false, false, readSmall)) { c.Start(); var buf = new float[9600]; var w = System.Diagnostics.Stopwatch.StartNew(); while (w.ElapsedMilliseconds < 2500) { c.Ready.WaitOne(50); int n; while ((n = c.Read(ref buf)) > 0) for (int i = 0; i < n; i++) got.Add((short)(buf[i * 2] * 32767)); } }
+                Volatile.Write(ref stop, true); t.Join(); var x = got.GetRange(9600, 96000).ToArray(); double all = 0; foreach (short v in x) all += (double)v * v; all = Math.Sqrt(all / x.Length) / 32768; double tone = Tone(x, 440);
+                Console.WriteLine((small ? "small blocks, queue " + queue : "normal blocks") + ", reader " + (readSmall ? "small" : "normal") + ": tone " + tone.ToString("0.000") + ", purity " + (tone / Math.Sqrt(2) / all).ToString("0.000") + ", ran dry " + dry + ", buffer " + size + ", read " + got.Count);
+            }
+            return 0;
+        }
+
+        // Which kinds of stream really get small blocks. Silent.
+        static int Blocks()
+        {
+            var chat = Endpoint.Named(false, "NGENUITY - Chat"); var hs = Endpoint.Find(false); var mi = Endpoint.Find(true);
+            foreach (var e in new[] { chat, hs, mi }) foreach (string kind in new[] { "plain", "plain+pacer", "small", "small,loop", "plain loop+small" })
+            {
+                bool mic = e == mi, loop = kind.Contains("loop"); if (mic && loop) continue;
+                object o; Guid iid = typeof(IAudioClient3).GUID; Endpoint.Open(e.Id).Activate(ref iid, 23, IntPtr.Zero, out o); var c = (IAudioClient3)o; IntPtr f, g; c.GetMixFormat(out f); int a, st, lo, hi, now; c.GetSharedModeEnginePeriod(f, out a, out st, out lo, out hi); int want = a * 3 / 10 / st * st; long h1 = 0, h2;
+                IAudioClient3 p = null; int flags = 0x40000 | (loop ? 0x20000 : 0); var bytes = new byte[40]; System.Runtime.InteropServices.Marshal.Copy(f, bytes, 0, 40);
+                if (kind == "plain+pacer" || kind.EndsWith("+small")) { Endpoint.Open(e.Id).Activate(ref iid, 23, IntPtr.Zero, out o); p = (IAudioClient3)o; int hr = p.InitializeSharedAudioStream(0x40000, want, f, IntPtr.Zero); var pe = new AutoResetEvent(false); p.SetEventHandle(pe.SafeWaitHandle.DangerousGetHandle()); h1 = hr != 0 ? hr : p.Start(); }
+                h2 = kind.StartsWith("small") ? c.InitializeSharedAudioStream(flags, want, f, IntPtr.Zero) : c.Initialize(0, flags, 200000, 0, bytes, IntPtr.Zero);
+                if (h2 != 0) { Console.WriteLine(e.Short + " " + kind + ": refused 0x" + h2.ToString("X8")); continue; }
+                var ev = new AutoResetEvent(false); c.SetEventHandle(ev.SafeWaitHandle.DangerousGetHandle()); c.Start(); int hits = 0; var w = System.Diagnostics.Stopwatch.StartNew(); IAudioRenderClient r = null; IAudioCaptureClient q = null; Guid cr = typeof(IAudioRenderClient).GUID, cc = typeof(IAudioCaptureClient).GUID;
+                if (mic || loop) { c.GetService(ref cc, out o); q = (IAudioCaptureClient)o; } else { c.GetService(ref cr, out o); r = (IAudioRenderClient)o; } int size, packet = 0; c.GetBufferSize(out size);
+                while (w.ElapsedMilliseconds < 600) { if (!ev.WaitOne(50)) continue; hits++; IntPtr d; int n, fl; long x, y; if (r != null) { int used; c.GetCurrentPadding(out used); if (size > used && r.GetBuffer(size - used, out d) == 0) r.ReleaseBuffer(size - used, 2); } else while (q.GetNextPacketSize(out n) == 0 && n > 0) { q.GetBuffer(out d, out n, out fl, out x, out y); packet = n; q.ReleaseBuffer(n); } }
+                c.GetCurrentSharedModeEnginePeriod(out g, out now); c.Stop(); if (p != null) p.Stop();
+                Console.WriteLine(e.Short + " " + kind + ": " + (hits / 0.6).ToString("0") + " wake-ups a second, packet " + packet + ", buffer " + size + ", engine at " + now + " (asked " + want + ")" + (h1 != 0 ? " pacer 0x" + h1.ToString("X") : ""));
+            }
+            return 0;
+        }
+
+        static List<string> Ids(bool microphone)
+        {
+            var found = new List<string>(); IMMDeviceCollection all; int n; ((IMMDeviceEnumerator)new MMDeviceEnumerator()).EnumAudioEndpoints(microphone ? 1 : 0, 1, out all); all.GetCount(out n);
+            for (int i = 0; i < n; i++) { IMMDevice d; string id; if (all.Item(i, out d) == 0 && d.GetId(out id) == 0) found.Add(id); } return found;
+        }
+
         // Records what Windows sends to an output.
         static short[] Hear(string id, int seconds)
         {
@@ -326,17 +390,20 @@ namespace Headroom
         // Breaks are counted in what comes out at the far end, so gaps inside Windows show up too.
         static int DelayTest(string[] a)
         {
-            var chat = Endpoint.Named(false, "NGENUITY - Chat"); var into = Endpoint.Named(false, "NGENUITY - Microphone Mix"); double direct = Click(into.Id, into.Id);
+            // With VB-CABLE installed, this measures the real thing. HyperX's cable hisses, but its delay is just as good a guide.
+            var chat = Endpoint.Named(false, "NGENUITY - Chat"); StandIn(); var into = Virtual.MicInput; var far = Virtual.MicOutput; double direct = Click(into.Id, far.Id, false);
+            Console.WriteLine("Through " + far.Name + ", which takes " + direct.ToString("0") + " ms by itself");
             for (int k = 1; k < a.Length; k++)
             {
-                string[] t = a[k].Split(','); Pipe.Cushion = int.Parse(t[0]); Pipe.Queue = int.Parse(t[1]); var line = "Cushion " + Pipe.Cushion / 48.0 + " ms, queue " + Pipe.Queue / 48.0 + " ms:";
+                AudioStream.Fast = !a[k].EndsWith("slow"); a[k] = a[k].Replace("slow", "");
+Pipe.SmallCable = a[k].EndsWith("small"); a[k] = a[k].Replace("small", ""); Pipe.Spare = int.Parse(a[k]); var line = (AudioStream.Fast ? "Fast" : "Slow") + (Pipe.SmallCable ? ", small blocks into the cable" : "") + ", spare " + Pipe.Spare + ":";
                 foreach (bool busy in new[] { false, true })
                 {
                     bool stop = false; if (busy) for (int i = 0; i < Environment.ProcessorCount; i++) new Thread(delegate() { double x = 1; while (!Volatile.Read(ref stop)) x = Math.Sqrt(x + 1); }) { IsBackground = true }.Start();
                     using (var p = new Pipe(chat.Id, true, 1, into.Id, 2, delegate(float[] x, int at, float[] y) { y[0] = y[1] = x[at]; }))
                     {
-                        double d = Click(chat.Id, into.Id) - direct; Later(delegate { Sound.Play(chat.Id, Sine(440, 2, 5, -1), 2); }); Thread.Sleep(900);
-                        var got = Hear(into.Id, 3); int breaks = Breaks(got, 440);
+                        double d = Click(chat.Id, far.Id, false) - direct; Later(delegate { Sound.Play(chat.Id, Sine(440, 2, 5, -1), 2); }); Thread.Sleep(900);
+                        var got = Sound.Record(far.Id, 3, delegate { }); int breaks = Breaks(got, 440); breaksAt += " [spare now " + Pipe.Spare + ", dropouts " + p.Dropouts + "]";
                         line += (busy ? " | busy " : " idle ") + d.ToString("0") + " ms, breaks " + breaks + breaksAt;
                     }
                     Volatile.Write(ref stop, true);
@@ -350,7 +417,7 @@ namespace Headroom
         static bool micOnly; static int settle;
         static int EngineTest()
         {
-            var chat = Endpoint.Named(false, "NGENUITY - Chat"); var sink = Virtual.Surround; var into = Endpoint.Named(false, "NGENUITY - Microphone Mix");
+            var chat = Endpoint.Named(false, "NGENUITY - Chat"); var sink = Virtual.Surround; StandIn(); var into = Virtual.MicInput; var far = Virtual.MicOutput;
             if (chat == null || sink == null || into == null) { Console.WriteLine("Virtual device missing"); return 1; }
             var cpu = System.Diagnostics.Process.GetCurrentProcess();
 
@@ -360,15 +427,29 @@ namespace Headroom
             {
                 Later(delegate { Sound.Play(chat.Id, Sine(440, 2, 6 + settle, -1), 2); }); Thread.Sleep(900 + settle * 1000);
                 TimeSpan c0 = cpu.TotalProcessorTime; int drops = p.Dropouts;
-                var got = Hear(into.Id, 4); cpu.Refresh();
+                var got = Sound.Record(far.Id, 4, delegate { }); cpu.Refresh();
                 double tone = Tone(got, 440), all = 0; foreach (short s in got) all += (double)s * s; all = Math.Sqrt(all / got.Length) / 32768;
                 Console.WriteLine("Mic path: tone " + tone.ToString("0.000") + " of 0.183 sent, purity " + (tone / Math.Sqrt(2) / all).ToString("0.000") + ", breaks " + Breaks(got, 440) + breaksAt + " (usual error " + usual.ToString("0") + "), dropouts " + (p.Dropouts - drops) + ", CPU " + ((cpu.TotalProcessorTime - c0).TotalSeconds / 4 * 100).ToString("0.0") + "% of a thread, problem " + p.Problem);
                 Is(true, tone > 0.15, "mic path carries sound"); Is(0, Breaks(got, 440), "the tone arrives unbroken"); Is(0, p.Dropouts - drops, "no dropouts");
             }
             if (micOnly) return failed;
+            // Microphone blocks, with every processor thread busy half the time. HyperX's hissing microphone is a handy source.
+            var hiss = Endpoint.Named(true, "NGENUITY - Microphone (");
+            foreach (bool busy in new[] { false, true })
+            {
+                bool stop = false; if (busy) for (int i = 0; i < Environment.ProcessorCount; i++) new Thread(delegate() { double x = 1; while (!Volatile.Read(ref stop)) x = Math.Sqrt(x + 1); }) { IsBackground = true }.Start();
+                var full = new MicChain(new MicOptions { Noise = 2, Rumble = true, Level = true });
+                using (var p = new Pipe(hiss.Id, false, 1, chat.Id, 2, delegate(float[] x, int at, float[] y) { y[0] = y[1] = full.Run(x[at]); }))
+                {
+                    Thread.Sleep(800); int d0 = p.Dropouts; TimeSpan c0 = cpu.TotalProcessorTime; Thread.Sleep(5000); cpu.Refresh();
+                    Console.WriteLine("Mic with everything on, " + (busy ? "busy PC" : "idle PC") + ": dropouts " + d0 + " at the start, " + (p.Dropouts - d0) + " after, spare " + Pipe.Spare + (busy ? "" : ", CPU " + ((cpu.TotalProcessorTime - c0).TotalSeconds / 5 * 100).ToString("0.0") + "% of a thread") + ", problem " + p.Problem);
+                    Is(true, p.Dropouts - d0 <= (busy ? 1 : 0) && p.Problem == null, "microphone path keeps up");
+                }
+                Volatile.Write(ref stop, true);
+            }
             // Delay added by the pipe: a click with and without it.
-            double direct = Click(into.Id, into.Id), viaPipe;
-            using (var p = new Pipe(chat.Id, true, 1, into.Id, 2, delegate(float[] x, int at, float[] y) { y[0] = y[1] = x[at]; })) viaPipe = Click(chat.Id, into.Id);
+            double direct = Click(into.Id, far.Id, false), viaPipe;
+            using (var p = new Pipe(chat.Id, true, 1, into.Id, 2, delegate(float[] x, int at, float[] y) { y[0] = y[1] = x[at]; })) viaPipe = Click(chat.Id, far.Id, false);
             Console.WriteLine("Delay added by moving the sound: " + (viaPipe - direct).ToString("0") + " ms"); Is(true, direct > 0 && viaPipe > direct && viaPipe - direct < 120, "delay is short");
             // Switched off by NGENUITY's sign-in task: we can bring it back
             Endpoint.Hide(chat.Id); Thread.Sleep(300); Is(true, Endpoint.Named(false, "NGENUITY - Chat", false).Disabled, "device is off"); Endpoint.Named(false, "NGENUITY - Chat"); Is(false, Endpoint.Named(false, "NGENUITY - Chat", false).Disabled, "device is back on"); Thread.Sleep(500);
