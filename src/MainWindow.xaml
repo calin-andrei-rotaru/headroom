@@ -306,6 +306,10 @@
             <CheckBox x:Name="Sidetone" Margin="0,18,0,0" AutomationProperties.Name="Hear your own voice">
               <StackPanel><TextBlock Text="Hear your own voice"/><TextBlock Text="Plays your mic in your ears, so you don't end up shouting." Style="{StaticResource Hint}"/></StackPanel>
             </CheckBox>
+            <StackPanel x:Name="SidePanel" Margin="0,12,0,0">
+              <Slider x:Name="SideLevel" SmallChange="1" LargeChange="2" IsSnapToTickEnabled="True" AutomationProperties.Name="How loud your own voice is"/>
+              <DockPanel><TextBlock Text="Quieter" Style="{StaticResource Hint}"/><TextBlock Text="Louder" Style="{StaticResource Hint}" HorizontalAlignment="Right"/></DockPanel>
+            </StackPanel>
           </StackPanel></Border>
           <Border x:Name="CleanCard" Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="Clean up my voice" Style="{StaticResource H}"/>
@@ -376,8 +380,7 @@
             <DockPanel Margin="0,14,0,0"><Button x:Name="PickOutput" DockPanel.Dock="Right" MinWidth="130" Margin="16,0,0,0"/><TextBlock Text="Headphones" VerticalAlignment="Center"/></DockPanel>
             <DockPanel Margin="0,10,0,0"><Button x:Name="PickMic" DockPanel.Dock="Right" MinWidth="130" Margin="16,0,0,0"/><TextBlock Text="Microphone" VerticalAlignment="Center"/></DockPanel>
             <StackPanel x:Name="Untested" Margin="0,14,0,0" Visibility="Collapsed">
-              <TextBlock Text="Nobody has tried this model with Headroom yet. Does everything work?" Style="{StaticResource Hint}"/>
-              <Button x:Name="Report" Content="Tell us on GitHub" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+              <TextBlock Text="Nobody has tried this model with Headroom yet. Does everything work? Tell us under Help and updates below." Style="{StaticResource Hint}"/>
             </StackPanel>
           </StackPanel></Border>
           <Border x:Name="DeviceCard" Style="{StaticResource Card}"><StackPanel x:Name="DevicePanel">
@@ -415,17 +418,12 @@
             </CheckBox>
             <TextBlock Text="Low battery warning" Margin="0,16,0,0"/>
             <WrapPanel x:Name="LowBattery" Margin="0,8,0,-8"/>
-            <DockPanel Margin="0,16,0,0">
-              <Button x:Name="MuteKeyClear" DockPanel.Dock="Right" Content="Clear" Margin="8,0,0,0"/>
-              <Button x:Name="MuteKey" DockPanel.Dock="Right" MinWidth="130" Margin="16,0,0,0"/>
-              <StackPanel><TextBlock Text="Mute microphone"/><TextBlock Text="Works inside games, with a short chime." Style="{StaticResource Hint}"/></StackPanel>
-            </DockPanel>
-            <DockPanel Margin="0,16,0,0">
-              <Button x:Name="SoundKeyClear" DockPanel.Dock="Right" Content="Clear" Margin="8,0,0,0"/>
-              <Button x:Name="SoundKey" DockPanel.Dock="Right" MinWidth="130" Margin="16,0,0,0"/>
-              <StackPanel><TextBlock Text="Next sound"/><TextBlock Text="Steps through your sounds." Style="{StaticResource Hint}"/></StackPanel>
-            </DockPanel>
             </StackPanel>
+          </StackPanel></Border>
+          <Border x:Name="KeyCard" Style="{StaticResource Card}"><StackPanel>
+            <TextBlock Text="Shortcuts" Style="{StaticResource H}"/>
+            <TextBlock Text="Work inside games, with a short chime." Style="{StaticResource Hint}" Margin="0,2,0,0"/>
+            <StackPanel x:Name="KeyList"/>
           </StackPanel></Border>
           <Border x:Name="MuteCard" Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="Mute" Style="{StaticResource H}"/>
@@ -444,6 +442,18 @@
               <TextBlock Text="Corner" Margin="0,16,0,0"/>
               <WrapPanel x:Name="Corner" Margin="0,8,0,-8"/>
             </StackPanel>
+          </StackPanel></Border>
+          <Border Style="{StaticResource Card}"><StackPanel>
+            <TextBlock Text="Help and updates" Style="{StaticResource H}"/>
+            <CheckBox x:Name="CheckUpdates" Margin="0,12,0,0" AutomationProperties.Name="Look for updates when Headroom opens">
+              <StackPanel><TextBlock Text="Look for updates when Headroom opens"/><TextBlock Text="Asks GitHub for the newest version number. Nothing is downloaded by itself." Style="{StaticResource Hint}"/></StackPanel>
+            </CheckBox>
+            <WrapPanel Margin="0,14,0,-8">
+              <Button x:Name="UpdateNow" Content="Check now" Margin="0,0,8,8"/>
+              <Button x:Name="CopyReport" Content="Copy technical report" Margin="0,0,8,8"/>
+              <Button x:Name="Report" Content="Report a problem" Margin="0,0,8,8"/>
+            </WrapPanel>
+            <TextBlock x:Name="UpdateText" Text="The report lists your headset's model, settings and last messages, to paste into a problem report. It has no names or serial numbers." Style="{StaticResource Hint}" Margin="0,8,0,0"/>
           </StackPanel></Border>
           <Border Style="{StaticResource Card}"><StackPanel>
             <TextBlock Text="Remove Headroom" Style="{StaticResource H}"/>

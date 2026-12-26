@@ -9,6 +9,10 @@ namespace Headroom
     // A key combination stored as modifiers << 16 | key code (Alt 1, Ctrl 2, Shift 4).
     public static class Shortcut
     {
+        public const int Mute = 0, NextSound = 1, HoldMute = 2, Voice = 3, Flat = 4, Noise = 5, Surround = 6; // places in Settings.Keys
+        public static readonly string[] Names = { "Mute microphone", "Next sound", "Hold to mute", "Hear your own voice", "Equaliser on or off", "Noise removal on or off", "Surround on or off" };
+        public static readonly string[] Notes = { "Press again to unmute.", "Steps through your sounds.", "Mutes only while you hold it, for a cough or a word to someone nearby.", "Turns it on or off.", "Compares your sound with a flat one.", "For the clean microphone.", "Goes back to the format you used last." };
+
         public static string Text(int k)
         {
             if (k == 0) return "Not set";

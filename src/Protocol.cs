@@ -13,7 +13,7 @@ namespace Headroom
 
         public const byte SetMicMute = 0x01, GetLink = 0x02, GetMicMute = 0x04, GetBattery = 0x06,
             SetPrompts = 0x0B, SetSidetone = 0x0D, GetPrompts = 0x14, GetSidetone = 0x16,
-            GetCharging = 0x48, SetAutoOff = 0x4A, GetAutoOff = 0x4B, SetEqBand = 0x5F;
+            GetCharging = 0x48, SetSideLevel = 0x44, GetSideLevel = 0x45, SetAutoOff = 0x4A, GetAutoOff = 0x4B, SetEqBand = 0x5F;
 
         public const byte EvBattery = 1, EvMicMute = 3, EvSidetone = 5, EvCharging = 10, EvLink = 12;
 

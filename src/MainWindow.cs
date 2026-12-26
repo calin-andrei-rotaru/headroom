@@ -24,11 +24,11 @@ namespace Headroom
         readonly Slider[] bands = new Slider[10];
         readonly TextBlock[] gains = new TextBlock[10];
         readonly Dictionary<int, RadioButton> autoOff = new Dictionary<int, RadioButton>();
-        readonly DispatcherTimer eqTimer = new DispatcherTimer(), audioTimer = new DispatcherTimer(), roomTimer = new DispatcherTimer();
+        readonly DispatcherTimer eqTimer = new DispatcherTimer(), audioTimer = new DispatcherTimer(), roomTimer = new DispatcherTimer(), sideTimer = new DispatcherTimer();
         readonly bool live; // false in tests: leaves Windows audio settings alone
         Endpoint speaker, mic; Model model; bool present, removed; Action afterAsking;
         bool updating, fresh, comparing, busy, offerHelper, virtualDevice, cable;
-        string error, page = "Home";
+        string error, page = "Home"; Version newer; bool telling;
 
         static readonly string[] pages = { "Home", "Sound", "Surround", "Mic", "Apps", "Settings" };
 
@@ -39,7 +39,7 @@ namespace Headroom
             headset = h; settings = s; live = liveAudio;
             using (Stream x = typeof(MainWindow).Assembly.GetManifestResourceStream("MainWindow.xaml")) Window = (Window)XamlReader.Load(x);
             Theme(dark ?? WindowsIsDark());
-            BuildBands(); BuildChips(); BuildAutoOff(); BuildRoom();
+            BuildBands(); BuildChips(); BuildAutoOff(); BuildRoom(); BuildKeys();
             foreach (string p in pages) { string name = p; Get<RadioButton>("Nav" + p).Checked += delegate { Show(name); }; }
 
             foreach (string b in new[] { "Mute", "MicMute" })
@@ -96,8 +96,13 @@ namespace Headroom
             Get<Button>("AddGame").Click += delegate { AddGame(); };
             Get<Button>("GameHelper").Click += delegate { SetTray(true); };
             Get<Slider>("Balance").ValueChanged += delegate { if (!updating) { Mixer.Balance(apps, Get<Slider>("Balance").Value); ShowAppLevels(); } };
-            OnShortcut("MuteKey", delegate { return settings.MuteKey; }, delegate(int k) { settings.MuteKey = k; });
-            OnShortcut("SoundKey", delegate { return settings.SoundKey; }, delegate(int k) { settings.SoundKey = k; });
+            Get<Slider>("SideLevel").ValueChanged += delegate { if (updating) return; sideTimer.Stop(); sideTimer.Start(); };
+            sideTimer.Interval = TimeSpan.FromMilliseconds(150);
+            sideTimer.Tick += delegate { sideTimer.Stop(); error = null; headset.SetSideLevel((int)Math.Round(Get<Slider>("SideLevel").Value)); };
+            OnToggle("CheckUpdates", delegate(bool on) { settings.CheckUpdates = on; SaveSettings(); });
+            Get<Button>("UpdateNow").Click += delegate { LookForUpdate(true); };
+            Get<Button>("CopyReport").Click += delegate { CopyReport(); };
+            if (live && settings.CheckUpdates) LookForUpdate(false);
             Get<Button>("Save").Click += delegate { SavePreset(); };
             Get<TextBox>("SaveName").KeyDown += delegate(object o, KeyEventArgs e) { if (e.Key == Key.Enter) SavePreset(); };
             Get<Button>("NoticeButton").Click += delegate { NoticeAction(); };
@@ -140,13 +145,13 @@ namespace Headroom
             if (!settings.Outdated) return;
             settings = new Settings(settings.Folder); settings.UseDevices();
             ShowGains(settings.Current ?? new double[10]);
-            BuildChips();
+            BuildChips(); showKeys();
         }
 
         // Windows announces every plug and unplug, so there's no need to keep checking.
         IntPtr Hook(IntPtr w, int msg, IntPtr a, IntPtr b, ref bool handled)
         {
-            if (msg == 0x219) { if (!headset.State.Dongle) headset.Refresh(); audioTimer.Stop(); audioTimer.Start(); }
+            if (msg == 0x219) { headset.DevicesChanged(); audioTimer.Stop(); audioTimer.Start(); }
             return IntPtr.Zero;
         }
 
@@ -188,9 +193,9 @@ namespace Headroom
             // Without a supported dongle, a cable or your own pick still gets everything Windows can do.
             present = on || !s.Dongle && speaker != null && (speaker.Picked || speaker.IsUsb);
             Get<TextBlock>("Title").Text = model != null ? model.Name : speaker != null ? speaker.Short : "Headroom";
-            Get<TextBlock>("Status").Text = on ? "Connected through the dongle" : s.Dongle ? "Headset is off or out of range"
+            Get<TextBlock>("Status").Text = on ? (model.Wired ? "Connected by cable" : "Connected through the dongle") : s.Dongle ? "Headset is off or out of range"
                 : present ? "Connected" : speaker != null ? "Connected over Bluetooth" : "Not connected";
-            Get<Grid>("RingBox").Visibility = Get<TextBlock>("Life").Visibility = Seen(model != null || !present);
+            Get<Grid>("RingBox").Visibility = Get<TextBlock>("Life").Visibility = Seen(model != null ? !model.Wired : !present);
             foreach (string b in new[] { "Mute", "MicMute" }) Get<Button>(b).Visibility = Seen(model == null ? mic != null || !present : model.Can(Topic.Mute) || mic != null);
             Get<CheckBox>("Sidetone").Visibility = Seen(Offers(Topic.Sidetone)); Get<CheckBox>("Prompts").Visibility = Seen(Offers(Topic.Prompts)); Get<StackPanel>("AutoOffPanel").Visibility = Seen(Offers(Topic.AutoOff));
             Get<Border>("DeviceCard").Visibility = Seen(Offers(Topic.Prompts) || Offers(Topic.AutoOff));
@@ -208,13 +213,16 @@ namespace Headroom
             Get<Border>("SoundCard").IsEnabled = Get<WrapPanel>("QuickChips").IsEnabled = eqReady;
             Get<CheckBox>("EqOnPc").IsChecked = settings.EqOnPc; Get<CheckBox>("EqOnPc").IsEnabled = present; Get<Border>("EqCard").Visibility = Seen(model != null && model.HasEq && (virtualDevice || !live || settings.EqOnPc));
             Get<StackPanel>("DevicePanel").IsEnabled = on;
+            Get<StackPanel>("SidePanel").Visibility = Seen(s.Sidetone == true && s.SideLevel != null && model.SideMax > model.SideMin);
+            if (s.SideLevel != null && !sideTimer.IsEnabled && !Get<Slider>("SideLevel").IsMouseCaptureWithin) { var v = Get<Slider>("SideLevel"); v.Minimum = model.SideMin; v.Maximum = model.SideMax; v.Value = s.SideLevel.Value; }
+            Get<CheckBox>("CheckUpdates").IsChecked = settings.CheckUpdates;
             Check("Sidetone", s.Sidetone); Check("Prompts", s.Prompts);
             foreach (var p in autoOff) p.Value.IsChecked = s.AutoOff == p.Key;
             bool starts = live && Startup.On, helper = live && TrayIcon.Running;
             Get<CheckBox>("StartUp").IsChecked = starts;
             Get<CheckBox>("Tray").IsChecked = helper;
             Get<StackPanel>("HelperOptions").Visibility = Seen(helper || starts || !live);
-            Get<Border>("MuteCard").Visibility = Seen(helper || starts || !live); Get<StackPanel>("MuteButtonOptions").Visibility = Seen(model == null || model.Can(Topic.Mute));
+            Get<Border>("KeyCard").Visibility = Get<Border>("MuteCard").Visibility = Seen(helper || starts || !live); Get<StackPanel>("MuteButtonOptions").Visibility = Seen(model == null || model.Can(Topic.Mute));
             Get<CheckBox>("AutoMic").IsChecked = settings.AutoMic; Get<CheckBox>("SyncMute").IsChecked = settings.SyncMute; Get<CheckBox>("PressTwice").IsChecked = settings.PressTwice;
             Chosen("LowBattery", Array.IndexOf(levels, settings.LowBattery)); Chosen("Light", settings.Light); Chosen("Corner", settings.Corner); Get<StackPanel>("CornerPanel").Visibility = Seen(settings.Light > 0);
             Get<CheckBox>("AutoSwitch").IsChecked = settings.AutoSwitch; Get<CheckBox>("ToTray").IsChecked = settings.ToTray;
@@ -309,6 +317,8 @@ namespace Headroom
                 text = "Windows is sending sound to " + Endpoint.DefaultName() + ", not your headset.";
                 button = "Use headset";
             }
+            telling = text == null && newer != null;
+            if (telling) { calm = true; text = "Headroom " + newer.ToString(newer.Build > 0 ? 3 : 2) + " is out."; button = "See what's new"; second = "Not now"; }
             Get<Border>("Notice").SetResourceReference(Border.BackgroundProperty, calm ? "Panel" : "NoticeBg");
             Get<Border>("Notice").Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
             Get<TextBlock>("NoticeText").Text = text ?? "";
@@ -342,6 +352,7 @@ namespace Headroom
 
         void NoticeAction2()
         {
+            if (telling) { newer = null; Render(); return; }
             if (afterAsking == null) { Show("Settings"); return; }
             var act = afterAsking; afterAsking = null;
             if (virtualDevice || !live) { SetEqOnPc(true); act(); }
@@ -415,6 +426,7 @@ namespace Headroom
         {
             if (afterAsking != null) { AllowEq(); return; }
             if (error != null) { bool turnOn = offerHelper; error = null; offerHelper = false; if (turnOn) SetTray(true); else Render(); return; }
+            if (telling) { Launch(Updates.Page); newer = null; Render(); return; }
             if (!present) { headset.Refresh(); ReadAudio(); return; }
             try { if (speaker != null) Endpoint.MakeDefault(speaker.Id); }
             catch (System.Runtime.InteropServices.COMException) { Launch("ms-settings:sound"); }
@@ -944,12 +956,32 @@ namespace Headroom
 
         // ---- Shortcuts ----------------------------------------------------
 
-        void OnShortcut(string name, Func<int> get, Action<int> set)
+        Action showKeys;
+
+        void BuildKeys()
         {
-            var b = Get<Button>(name); bool waiting = false;
-            Action show = delegate { waiting = false; b.Content = Shortcut.Text(get()); Get<Button>(name + "Clear").Visibility = Seen(get() != 0); };
-            show();
-            AutomationProperties.SetName(b, name == "MuteKey" ? "Shortcut to mute the microphone" : "Shortcut for the next sound");
+            for (int i = 0; i < Shortcut.Names.Length; i++)
+            {
+                int n = i; var row = new DockPanel { Margin = new Thickness(0, 14, 0, 0) };
+                var clear = new Button { Content = "Clear", Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center }; var pick = new Button { MinWidth = 130, Margin = new Thickness(16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                DockPanel.SetDock(clear, Dock.Right); DockPanel.SetDock(pick, Dock.Right); row.Children.Add(clear); row.Children.Add(pick);
+                AutomationProperties.SetName(clear, "Clear shortcut: " + Shortcut.Names[i]);
+                var text = new StackPanel(); text.Children.Add(new TextBlock { Text = Shortcut.Names[i] }); text.Children.Add(new TextBlock { Text = Shortcut.Notes[i], Style = (Style)Window.FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
+                row.Children.Add(text); Get<StackPanel>("KeyList").Children.Add(row);
+                OnShortcut(pick, clear, Shortcut.Names[i], delegate { return settings.Keys[n]; }, delegate(int k)
+                {
+                    for (int o = 0; k != 0 && o < settings.Keys.Length; o++) if (settings.Keys[o] == k) settings.Keys[o] = 0; // one job per shortcut
+                    settings.Keys[n] = k;
+                });
+            }
+        }
+
+        void OnShortcut(Button b, Button clear, string name, Func<int> get, Action<int> set)
+        {
+            bool waiting = false;
+            Action show = delegate { waiting = false; b.Content = Shortcut.Text(get()); clear.Visibility = Seen(get() != 0); };
+            show(); showKeys += show;
+            AutomationProperties.SetName(b, "Shortcut: " + name);
             b.Click += delegate { waiting = true; b.Content = "Press the keys"; };
             b.LostKeyboardFocus += delegate { show(); };
             b.PreviewKeyDown += delegate(object o, KeyEventArgs e)
@@ -959,9 +991,34 @@ namespace Headroom
                 if (e.Key == Key.Escape) { show(); return; }
                 int k = Shortcut.From(e.Key == Key.System ? e.SystemKey : e.Key, Keyboard.Modifiers);
                 if (k == 0) { b.Content = "Add Ctrl or Alt"; return; }
-                set(k); SaveSettings(); show();
+                set(k); SaveSettings(); showKeys();
             };
-            Get<Button>(name + "Clear").Click += delegate { set(0); SaveSettings(); show(); };
+            clear.Click += delegate { set(0); SaveSettings(); show(); };
+        }
+
+        // ---- Help and updates ---------------------------------------------
+
+        void LookForUpdate(bool asked)
+        {
+            var b = Get<Button>("UpdateNow"); b.IsEnabled = false; Version found = null; bool failed = false;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { found = Updates.Latest(); }
+                catch (System.Net.WebException) { failed = true; } catch (IOException) { failed = true; }
+                Ui(delegate
+                {
+                    b.IsEnabled = true; bool any = !failed && Updates.Newer(found, typeof(MainWindow).Assembly.GetName().Version);
+                    if (any) newer = found;
+                    if (asked) Get<TextBlock>("UpdateText").Text = failed ? "Couldn't reach GitHub. Try again later." : any ? "Headroom " + found + " is out. The bar at the top takes you there." : "You have the newest version.";
+                    Render(); if (asked && any) Get<ScrollViewer>("Scroll").ScrollToTop();
+                });
+            });
+        }
+
+        void CopyReport()
+        {
+            try { Clipboard.SetText(Headroom.Report.Text(headset.State, live ? HidTransport.Describe() : new List<string>(), Trace.Lines)); Flash("CopyReport", "Copied"); }
+            catch (System.Runtime.InteropServices.COMException) { error = "Another app is using the clipboard. Try again."; Render(); }
         }
 
         // ---- Looks --------------------------------------------------------

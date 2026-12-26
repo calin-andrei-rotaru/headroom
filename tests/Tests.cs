@@ -8,7 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("0.13.0.0")] // shown in the pictures
+[assembly: System.Reflection.AssemblyVersion("0.14.0.0")] // shown in the pictures
 namespace Headroom
 {
     // Answers like the real dongle.
@@ -16,7 +16,7 @@ namespace Headroom
     {
         public readonly List<byte[]> Written = new List<byte[]>();
         public bool On = true, Ignore, Closed;
-        public byte Battery = 78, Charging = 0, Mic = 0, Side = 1, Prompts = 1; public int Off = 1200;
+        public byte Battery = 78, Charging = 0, Mic = 0, Side = 1, SideLevel = 2, Prompts = 1; public int Off = 1200;
         readonly BlockingCollection<byte[]> outbox = new BlockingCollection<byte[]>();
 
         public void Write(byte[] p)
@@ -26,7 +26,7 @@ namespace Headroom
             if (p[3] == 0)
             {
                 if (Ignore) return;
-                if (op == 0x01) Mic = p[6]; if (op == 0x0D) Side = p[6]; if (op == 0x0B) Prompts = p[6];
+                if (op == 0x01) Mic = p[6]; if (op == 0x0D) Side = p[6]; if (op == 0x44) SideLevel = p[6]; if (op == 0x0B) Prompts = p[6];
                 if (op == 0x4A) Off = p[6] << 8 | p[7];
                 return;
             }
@@ -37,6 +37,7 @@ namespace Headroom
             else if (op == 0x48) r[6] = Charging;
             else if (op == 0x04) r[6] = Mic;
             else if (op == 0x16) r[6] = Side;
+            else if (op == 0x45) r[6] = SideLevel;
             else if (op == 0x14) r[6] = Prompts;
             else if (op == 0x4B) { r[6] = (byte)(Off >> 8); r[7] = (byte)Off; }
             outbox.Add(r);
@@ -85,6 +86,8 @@ namespace Headroom
             if (a.Length > 0 && a[0] == "live") return Live();
             if (a.Length > 0 && a[0] == "leaks") return Leaks();
             if (a.Length > 0 && a[0] == "mute") return RealMute();
+            if (a.Length > 0 && a[0] == "keys") return RealKeys();
+            if (a.Length > 0 && a[0] == "voice") return RealVoice();
             if (a.Length > 1 && a[0] == "light") return LightTest(a[1]);
             if (a.Length > 0 && a[0] == "dts") return Dts();
             if (a.Length > 0 && a[0] == "audio") return Audio();
@@ -130,6 +133,7 @@ namespace Headroom
             Is(78, s.Battery, "battery"); Is(false, s.MicMuted, "mic"); Is(true, s.Sidetone, "sidetone"); Is(1200, s.AutoOff, "timer");
             lock (f.Written) Is(false, f.Written.Exists(delegate(byte[] p) { return p[3] == 0; }), "connecting changes nothing");
             h.SetMicMute(true); Is(true, Until(delegate { return h.State.MicMuted == true; }), "mute"); Is((byte)1, f.Mic, "mute reached headset");
+            Is(2, s.SideLevel, "own voice loudness"); foreach (int v in new[] { -1, -6, 6 }) { int want = v; h.SetSideLevel(want); Is(true, Until(delegate { return h.State.SideLevel == want; }), "own voice at " + want + " dB"); Is((byte)(sbyte)want, f.SideLevel, "loudness reached headset"); }
             h.SetAutoOff(0); Is(true, Until(delegate { return h.State.AutoOff == 0; }), "never switch off");
             f.Event(3, 0); Is(true, Until(delegate { return h.State.MicMuted == false; }), "button on the headset");
             f.Event(1, 14); Is(true, Until(delegate { return h.State.Battery == 14; }), "battery event");
@@ -151,24 +155,30 @@ namespace Headroom
         {
             Is("Cloud III S", Headroom.Model.From(@"\\?\hid#vid_03f0&pid_06be&mi_03#8").Name, "model from path"); Is(null, Headroom.Model.From(@"\\?\hid#vid_046d&pid_0ab5"), "other makes aren't touched");
             var ids = new HashSet<int>(); foreach (var m in Headroom.Model.All) foreach (int id in m.Ids) Is(true, ids.Add(id), "one model per id " + id.ToString("X8"));
-            foreach (var m in Headroom.Model.All) { Is(true, m.Ask(Topic.Battery) != null, m.Name + " has a battery"); if (!m.Tested) Is(false, m.HasEq, "no unproven equaliser commands"); }
+            foreach (var m in Headroom.Model.All) { Is(!m.Wired, m.Ask(Topic.Battery) != null, m.Name + " has a battery"); if (!m.Tested) Is(false, m.HasEq, "no unproven equaliser commands"); }
 
             Model three = Headroom.Model.From("vid_03f0&pid_05b7"), two = Headroom.Model.From("vid_03f0&pid_0696"), old = Headroom.Model.From("vid_0951&pid_1718"), alpha = Headroom.Model.From("vid_03f0&pid_098d"), alpha2 = Headroom.Model.From("vid_03f0&pid_08be"), flight = Headroom.Model.From("vid_0951&pid_16c4");
             // Cloud III Wireless
-            var f = new FakeModel(three, 3, "66 82 00", "66 82 01", "66 89 00", "66 89 01 00 3C", "66 8A 00", "66 8A 01", "66 86 00", "66 86 00", "66 84 00", "66 84 01", "66 85 00", "66 85 14");
+            var f = new FakeModel(three, 3, "66 82 00", "66 82 01", "66 89 00", "66 89 01 00 3C", "66 8A 00", "66 8A 01", "66 86 00", "66 86 00", "66 84 00", "66 84 01", "66 85 00", "66 85 14", "66 88 00", "66 88 03");
             Family(f, "Cloud III Wireless", 60, 1, 1200, true);
             f.Answer("66 86 00", "66 86 01"); f.Handle.SetMicMute(true); Is(true, Until(delegate { return f.Handle.State.MicMuted == true; }), "mute reads back"); lock (f.Written) Is(true, f.Written.Contains("66 03 01"), "mute command");
+            Is(3, f.Handle.State.SideLevel, "own voice loudness"); f.Answer("66 88 00", "66 88 05"); f.Handle.SetSideLevel(9); Thread.Sleep(300); lock (f.Written) Is(true, f.Written.Contains("66 05 05"), "loudness stays in range"); Is(null, Headroom.Model.From("vid_03f0&pid_0995").Set(Topic.SideLevel, 1), "not sent to a Cloud II Core");
             f.Say("66 0D 01 00 19"); Is(true, Until(delegate { return f.Handle.State.Battery == 25; }), "battery event"); f.Say("66 0B 00"); Is(true, Until(delegate { return !f.Handle.State.Linked && f.Handle.State.Dongle; }), "switched off"); f.Handle.Dispose();
             // Cloud II Wireless, HP and Kingston versions
             f = new FakeModel(two, 5, "06 FF BB 01 00", "06 FF BB 01 01", "06 FF BB 02 00", "06 FF BB 02 00 0F A0 5A", "06 FF BB 03 00", "06 FF BB 03 00", "06 FF BB 05 00", "06 FF BB 05 01", "06 FF BB 06 00", "06 FF BB 06 00", "06 FF BB 07 00", "06 FF BB 07 0A");
             Family(f, "Cloud II Wireless", 90, 0, 600, false); f.Answer("06 FF BB 07 00", "06 FF BB 07 1E"); f.Handle.SetAutoOff(1800); Is(true, Until(delegate { return f.Handle.State.AutoOff == 1800; }), "timer reads back"); lock (f.Written) Is(true, f.Written.Contains("06 FF BB 22 1E"), "timer in minutes"); f.Handle.Dispose();
             const string k = "06 00 02 00 9A 00 00 68 4A 8E 0A 00 00 00 BB ";
-            f = new FakeModel(old, 17, k + "02 00", "0B 00 BB 02 00 0F 00 2D", k + "03 00", "0B 00 BB 03 01", k + "1A 00", "0B 00 BB 1A 14");
-            Family(f, "Cloud II Wireless", 45, 1, 1200, null); Is(false, old.Can(Topic.Mute), "no mute command on this one"); f.Say("0B 00 BB 08 01"); Is(true, Until(delegate { return f.Handle.State.MicMuted == true; }), "its mute button is noticed"); f.Handle.Dispose();
+            const string ask = "06 00 00 00 FF 00 00 68 4A 8E 00 00 00 00 00 00 00";
+            f = new FakeModel(old, 17, k + "02 00", "0B 00 BB 02 00 0F 00 2D", k + "03 00", "0B 00 BB 03 01", k + "1A 00", "0B 00 BB 1A 14", ask, "0A 00 00 03 10");
+            Family(f, "Cloud II Wireless", 45, 1, 1200, true); f.Answer(ask, "0A 00 00 03 02"); f.Handle.SetSidetone(false); Is(true, Until(delegate { return f.Handle.State.Sidetone == false && f.Handle.State.MicMuted == true; }), "own voice off, mute seen"); lock (f.Written) Is(true, f.Written.Contains(k + "19 00"), "own voice command"); Is(false, Headroom.Model.From("vid_0951&pid_16ea").Can(Topic.Sidetone), "not sent to a Cloud Flight S"); Is(false, old.Can(Topic.Mute), "no mute command on this one"); f.Say("0B 00 BB 08 01"); Is(true, Until(delegate { return f.Handle.State.MicMuted == true; }), "its mute button is noticed"); f.Handle.Dispose();
             f = new FakeModel(alpha, 4, "21 BB 03 00", "21 BB 03 02", "21 BB 0B 00", "21 BB 0B 62", "21 BB 0C 00", "21 BB 0C 00", "21 BB 0A 00", "21 BB 0A 00", "21 BB 05 00", "21 BB 05 01", "21 BB 09 00", "21 BB 09 01", "21 BB 07 00", "21 BB 07 1E");
             Family(f, "Cloud Alpha Wireless", 98, 0, 1800, true); Is(true, f.Handle.State.Prompts, "voice prompts"); f.Say("21 BB 24 01"); Is(true, Until(delegate { return !f.Handle.State.Linked; }), "switched off"); f.Handle.Dispose();
             f = new FakeModel(alpha2, 2, "52 01", "53 01 01", "50 02", "51 02 47 01"); Family(f, "Cloud Alpha 2 Wireless", 71, 1, null, null); Is(false, alpha2.Can(Topic.AutoOff), "nothing is written to it"); f.Handle.Dispose();
             f = new FakeModel(flight, 3, "21 FF 05", "21 FF 05 0E D8"); Family(f, "Cloud Flight", 55, 0, null, null); f.Handle.Dispose(); // 3800 mV
+            // Cloud III on a cable: a new one has no loudness yet
+            var cable = Headroom.Model.From("vid_03f0&pid_089d"); f = new FakeModel(cable, 3, "20 06 00", "20 06 00", "20 05 00", "20 05 00"); var wired = new Headset(delegate { return f; }); wired.Refresh();
+            Is(true, Until(delegate { return wired.State.Sidetone == false; }), "wired is read"); Is(true, wired.State.Linked, "wired counts as on"); Is(null, wired.State.Battery, "no battery"); Is(null, wired.State.SideLevel, "no loudness yet"); Thread.Sleep(50); lock (f.Written) Is(2, f.Written.Count, "wired isn't asked for more than it has");
+            f.Answer("20 05 00", "20 05 F0"); f.Answer("20 06 00", "20 06 01"); wired.SetSidetone(true); Is(true, Until(delegate { return wired.State.Sidetone == true && wired.State.SideLevel == -16; }), "own voice on, at a usual loudness"); lock (f.Written) Is(true, f.Written.Contains("20 85 F0") && f.Written.Contains("20 86 01"), "wired commands"); wired.RefreshBattery(); Thread.Sleep(100); Is(true, wired.State.Linked, "still on after a battery check"); wired.Dispose();
             f = new FakeModel(flight, 3); var off = new Headset(delegate { return f; }); off.Refresh(); Is(true, Until(delegate { return off.State.Dongle; }), "dongle without an answer"); Thread.Sleep(1300); Is(false, off.State.Linked, "counts as switched off"); off.Dispose();
         }
 
@@ -221,6 +231,15 @@ namespace Headroom
             File.WriteAllText(Path.Combine(s.Folder, "speakers.txt"), ""); File.WriteAllText(Path.Combine(s.Folder, "mine.txt"), "keep"); Removal.DeleteFiles(s.Folder); Is(1, Directory.GetFiles(s.Folder).Length, "removal leaves files it didn't make"); File.Delete(Path.Combine(s.Folder, "mine.txt")); s.Save(); Removal.DeleteFiles(s.Folder); Is(false, Directory.Exists(s.Folder), "removal leaves nothing of its own");
         }
 
+        static void Helping(string dir)
+        {
+            string old = Path.Combine(dir, "older"); Directory.CreateDirectory(old); File.WriteAllText(Path.Combine(old, "settings.txt"), "keys|196685|5\r\n"); var s = new Settings(old);
+            Is(196685, s.Keys[0], "an older version's shortcut"); Is(5, s.Keys[1], "and its second one"); Is(0, s.Keys[2], "new ones start empty"); Is(false, s.CheckUpdates, "no update checks unless asked"); Is(Shortcut.Names.Length, Shortcut.Notes.Length, "every shortcut is explained");
+            var mine = new Version(0, 14, 0, 0); Is(true, Updates.Newer(Updates.Read("{\"tag_name\": \"v0.15.0\"}"), mine), "newer"); Is(false, Updates.Newer(new Version(0, 14, 0), mine), "same"); Is(false, Updates.Newer(new Version(0, 9, 0), mine), "older"); Is(null, Updates.Read("{\"tag_name\":\"v1.0.0&calc\"}"), "odd names are refused");
+            for (int i = 0; i < 200; i++) Trace.Add(i % 2 == 0, new byte[] { 0x0C, (byte)i, 0, 0 }); Is(150, Trace.Lines.Length, "messages don't pile up"); Is(true, Trace.Lines[149].EndsWith("< 0C C7"), "message as hex");
+            string t = Report.Text(new HeadsetState(), new List<string>(), new string[0]); Is(true, t.Contains("none recognised") && !t.Contains(Environment.UserName) && !t.Contains(Environment.MachineName), "report has no names in it");
+        }
+
         static void Surround()
         {
             foreach (int pair in new[] { 0, 4, 6 }) // left and right speakers must mirror each other
@@ -254,9 +273,9 @@ namespace Headroom
             s.Active = "a b"; s.Current = new double[10]; s.Save(); s.Save();
             var r = new Settings(dir);
             Is("a b", r.Active, "active is kept"); Is(-6.0, r.Find("a b").Gains[5], "gain is kept"); Is(0.25, r.Find("a b").Gains[8], "decimals are kept");
-            r.AutoSwitch = true; r.OwnSurround = true; r.Width = 0.8; r.Mic.Noise = 2; r.Mic.Sharp = true; r.MuteKey = 3 << 16 | 0x4D; r.Games.Add(new Game { Exe = "game", Sound = "Footsteps" }); r.Save();
+            r.AutoSwitch = true; r.OwnSurround = true; r.Width = 0.8; r.Mic.Noise = 2; r.Mic.Sharp = true; r.Keys[0] = 3 << 16 | 0x4D; r.Keys[6] = 0x77; r.CheckUpdates = true; r.Games.Add(new Game { Exe = "game", Sound = "Footsteps" }); r.Save();
             r = new Settings(dir);
-            Is(true, r.AutoSwitch, "auto switch is kept"); Is("2,0010", r.Mic.Save(), "mic clean-up is kept"); Is(true, r.OwnSurround && r.Width == 0.8, "room is kept"); Is("Ctrl + Alt + M", Shortcut.Text(r.MuteKey), "shortcut is kept");
+            Is(true, r.AutoSwitch, "auto switch is kept"); Is("2,0010", r.Mic.Save(), "mic clean-up is kept"); Is(true, r.OwnSurround && r.Width == 0.8, "room is kept"); Is("Ctrl + Alt + M", Shortcut.Text(r.Keys[0]), "shortcut is kept"); Is("F8", Shortcut.Text(r.Keys[6]), "last shortcut is kept"); Is(true, r.CheckUpdates, "update choice is kept"); Helping(dir);
             Is("Footsteps", r.FindGame("GAME").Sound, "game sound is kept"); Is(null, r.FindGame("game").Surround, "game surround stays unset");
             double[] g; Is(true, Settings.Parse(Settings.Join(new double[] { 1, 2, 3, 4, 5, 6, 7, 8, -8, 0.5 }), out g), "sound code is read"); Is(-8.0, g[8], "sound code value");
             Is(false, Settings.Parse("hello", out g), "bad code is refused");
@@ -295,6 +314,59 @@ namespace Headroom
         }
 
         // Uses the real headset, with the clean microphone as the default. Restores everything.
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, int flags, IntPtr extra);
+        static void Press(int f, bool down) { byte k = (byte)(0x7C + f); if (down) { keybd_event(0x11, 0, 0, IntPtr.Zero); keybd_event(0x12, 0, 0, IntPtr.Zero); keybd_event(k, 0, 0, IntPtr.Zero); } else { keybd_event(k, 0, 2, IntPtr.Zero); keybd_event(0x12, 0, 2, IntPtr.Zero); keybd_event(0x11, 0, 2, IntPtr.Zero); } }
+        static void Tap(int f) { Press(f, true); Thread.Sleep(60); Press(f, false); }
+
+        // Presses every shortcut (Ctrl+Alt+F13 to F19) with a real helper, a simulated headset and temporary settings.
+        // Surround and the clean microphone are Windows' own, so those really change for a moment.
+        static int RealKeys()
+        {
+            var own = Endpoint.Find(true); var clean = Virtual.MicOutput; if (TrayIcon.Running || own == null || Mixer.InUse(own.Id) || clean != null && Mixer.InUse(clean.Id)) { Console.WriteLine("The helper is running, there's no headset, or an app is listening. Nothing was changed."); return 1; }
+            string dir = Path.Combine(Path.GetTempPath(), "headroom-test-" + Guid.NewGuid().ToString("N")); string[] before = new string[6]; for (int i = 0; i < 6; i++) before[i] = Endpoint.DefaultId(i % 3, i > 2);
+            var ear = Endpoint.Find(false); string room = Spatial.Read(ear.Id); var f = new FakeHeadset(); var s = new Settings(Settings.OtherFolder = dir);
+            for (int i = 0; i < s.Keys.Length; i++) s.Keys[i] = 3 << 16 | 0x7C + i; var curve = new double[10]; curve[1] = 3; s.Current = curve; s.EqAllowed = true; s.Save();
+            TrayIcon.Find = delegate { return f; }; var t = new Thread(TrayIcon.Run); t.SetApartmentState(ApartmentState.STA); t.Start();
+            try
+            {
+                Is(true, Until(delegate { return TrayIcon.Running && f.Written.Count >= 8; }), "helper is up"); Thread.Sleep(700);
+                Tap(0); Is(true, Until(delegate { return f.Mic == 1; }), "mute"); Thread.Sleep(200); Press(2, true); Thread.Sleep(150); Press(2, false); Thread.Sleep(300); Is((byte)1, f.Mic, "holding doesn't unmute a mic that was muted already"); Tap(0); Is(true, Until(delegate { return f.Mic == 0; }), "unmute"); Thread.Sleep(300);
+                Press(2, true); Is(true, Until(delegate { return f.Mic == 1; }), "hold to mute"); Thread.Sleep(700); Is((byte)1, f.Mic, "muted for as long as it's held"); Press(2, false); Is(true, Until(delegate { return f.Mic == 0; }), "live again on release"); Thread.Sleep(300);
+                Tap(3); Is(true, Until(delegate { return f.Side == 0; }), "own voice off"); Thread.Sleep(300); Tap(3); Is(true, Until(delegate { return f.Side == 1; }), "own voice on");
+                Func<int, byte> band = delegate(int b) { lock (f.Written) { var p = f.Written.FindLast(delegate(byte[] x) { return x[3] == 0 && x[5] == 0x5F && x[6] == b; }); return p == null ? (byte)99 : p[7]; } };
+                Tap(4); Is(true, Until(delegate { return band(9) == 0 && band(1) == 0; }), "flat"); Thread.Sleep(300); Tap(4); Is(true, Until(delegate { return band(1) == 1; }), "sound back"); Thread.Sleep(200); // +3 dB is 01 2C
+                Tap(1); Is(true, Until(delegate { return new Settings(dir).Active == "Flat"; }), "next sound"); Thread.Sleep(200);
+                if (clean != null) { Tap(5); Is(true, Until(delegate { return new Settings(dir).Mic.Noise == 2; }), "noise removal on"); Thread.Sleep(900); Tap(5); Is(true, Until(delegate { return new Settings(dir).Mic.Noise == 0; }), "noise removal off"); Thread.Sleep(900); }
+                Tap(6); Is(true, Until(delegate { return Spatial.Read(ear.Id) != room; }), "surround changes"); Thread.Sleep(500); Tap(6); Is(true, Until(delegate { return Spatial.Read(ear.Id) == room || room == Spatial.Off; }), "surround comes back"); Thread.Sleep(300);
+                Tap(4); Thread.Sleep(400); Press(2, true); Thread.Sleep(300);
+            }
+            finally
+            {
+                EventWaitHandle q; if (EventWaitHandle.TryOpenExisting("Local\\Headroom.Tray.Quit", out q)) using (q) q.Set(); t.Join(4000); Press(2, false);
+                Spatial.Set(ear.Id, room, delegate { }); for (int i = 0; i < 6; i++) if (before[i] != null && Endpoint.DefaultId(i % 3, i > 2) != before[i]) { Is(before[i], Endpoint.DefaultId(i % 3, i > 2), "device " + i + " was left changed"); Endpoint.MakeDefault(before[i], i % 3); }
+            }
+            Is((byte)0, f.Mic, "closing while holding leaves the mic live"); lock (f.Written) { var last = f.Written.FindLast(delegate(byte[] x) { return x[3] == 0 && x[5] == 0x5F; }); Is((byte)1, last[9], "closing while flat sends the whole sound again"); }
+            Thread.Sleep(300); Is(room, Spatial.Read(ear.Id), "surround restored"); if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            Console.WriteLine("Shortcuts: " + passed + " passed, " + failed + " failed"); return failed;
+        }
+
+        // Changes how loud your own voice is on the real headset, and puts it back.
+        static int RealVoice()
+        {
+            using (var h = new Headset(HidTransport.Find))
+            {
+                string fail = null; h.Failed += delegate(string m) { fail = m; }; h.Refresh();
+                if (!Until(delegate { return h.State.AutoOff != null; }) || h.State.SideLevel == null) { Console.WriteLine("No answer about loudness."); return 1; }
+                int was = h.State.SideLevel.Value; bool? on = h.State.Sidetone; Console.WriteLine("Own voice " + on + " at " + was + " dB");
+                try { foreach (int v in new[] { -6, -1, 0, 6 }) { int want = v; h.SetSideLevel(want); Is(true, Until(delegate { return h.State.SideLevel == want; }), "loudness " + want); } }
+                finally { h.SetSideLevel(was); Thread.Sleep(600); }
+                Is(was, h.State.SideLevel, "restored"); Is(on, h.State.Sidetone, "on or off is left alone"); Is(null, fail, "no complaints");
+                string r = Report.Text(h.State, HidTransport.Describe(), Trace.Lines); Console.WriteLine(r.Substring(0, Math.Min(r.Length, 1500)));
+            }
+            try { Console.WriteLine("Newest on GitHub: " + Updates.Latest()); } catch (System.Net.WebException e) { Is("", e.Message, "GitHub answers"); }
+            Console.WriteLine("Voice: " + passed + " passed, " + failed + " failed"); return failed;
+        }
+
         static int RealMute()
         {
             var own = Endpoint.Find(true); var clean = Virtual.MicOutput; if (own == null || clean == null || Mixer.InUse(own.Id) || Mixer.InUse(clean.Id)) { Console.WriteLine("No headset and clean mic, or an app is listening. Nothing was changed."); return 1; }
