@@ -26,7 +26,8 @@ namespace Headroom
         public bool EqOff;                // playing flat for a moment, to compare
         public double Width = 0.5, Distance = 0.3; // Headroom surround, 0 to 1
         public MicOptions Mic = new MicOptions();
-        public int MuteKey, SoundKey; // see Shortcut; 0 = none
+        public readonly int[] Keys = new int[Shortcut.Names.Length]; // see Shortcut; 0 = none
+        public bool CheckUpdates;         // ask GitHub for a newer version when the window opens
         public bool AutoMic, SyncMute, PressTwice; // microphone follows the headset; mute matches Windows; two presses change microphone
         public int Light, Corner = 3;     // on-screen mic light: 0 off, 1 while muted, 2 always; see MicLight.Set
         public int LowBattery = 15;       // percent, 0 = no warning
@@ -69,9 +70,10 @@ namespace Headroom
             return EqOff || Current == null || !ShapeOnPc(m) || Array.TrueForAll(Current, delegate(double g) { return g == 0; }) ? null : Current;
         }
 
+        public static string OtherFolder; // tests use their own
         public static string DefaultFolder
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Headroom"); }
+            get { return OtherFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Headroom"); }
         }
 
         public Preset Find(string name)
@@ -113,7 +115,8 @@ namespace Headroom
             if (Microphone != null) s.AppendLine("microphone|" + Microphone);
             s.AppendLine("mic|" + Mic.Save());
             s.AppendLine(string.Format(CultureInfo.InvariantCulture, "surround|{0}|{1:0.##}|{2:0.##}", OwnSurround ? 1 : 0, Width, Distance));
-            s.AppendLine("keys|" + MuteKey + "|" + SoundKey);
+            s.AppendLine("keys|" + string.Join("|", Keys));
+            if (CheckUpdates) s.AppendLine("checkupdates");
             foreach (var g in Games) s.AppendLine("game|" + g.Exe + "|" + g.Sound + "|" + g.Surround);
             Directory.CreateDirectory(Path.GetDirectoryName(file));
             File.WriteAllText(file + ".new", s.ToString(), Encoding.UTF8);
@@ -144,7 +147,8 @@ namespace Headroom
                 else if (f[0] == "eqoff") EqOff = true;
                 else if (f[0] == "output" && f.Length == 2) Output = f[1];
                 else if (f[0] == "microphone" && f.Length == 2) Microphone = f[1];
-                else if (f[0] == "keys" && f.Length == 3) { int.TryParse(f[1], out MuteKey); int.TryParse(f[2], out SoundKey); }
+                else if (f[0] == "keys") { for (int i = 0; i < Keys.Length && i + 1 < f.Length; i++) int.TryParse(f[i + 1], out Keys[i]); }
+                else if (f[0] == "checkupdates") CheckUpdates = true;
                 else if (f[0] == "game" && f.Length == 4 && f[1] != "") Games.Add(new Game { Exe = f[1], Sound = f[2] == "" ? null : f[2], Surround = f[3] == "" ? null : f[3] });
             }
         }
