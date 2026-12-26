@@ -329,6 +329,7 @@
               </CheckBox>
               </UniformGrid>
             </StackPanel>
+            <Button x:Name="StartClean" Content="Turn on the clean microphone" HorizontalAlignment="Left" Margin="0,16,0,0" Visibility="Collapsed" Background="{DynamicResource Accent}" Foreground="{DynamicResource OnAccent}"/>
             <WrapPanel x:Name="CableCredit" Margin="0,16,0,0">
               <TextBlock Text="Uses VB-CABLE by VB-Audio (www.vb-cable.com). It's donationware, all participations are welcome." Style="{StaticResource Hint}" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
               <Button x:Name="Donate" Padding="0,2" Background="Transparent" FontSize="12"><TextBlock Text="Support VB-Audio" TextDecorations="Underline"/></Button>

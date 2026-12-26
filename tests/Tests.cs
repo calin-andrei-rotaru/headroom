@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
+[assembly: System.Reflection.AssemblyVersion("0.11.0.0")] // shown in the pictures
 namespace Headroom
 {
     // Answers like the real dongle.

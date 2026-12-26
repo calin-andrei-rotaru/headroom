@@ -56,9 +56,9 @@ Some features need a virtual audio device:
 - **Coming from 0.9?** Voice clean-up used HyperX's virtual microphone, which adds a constant hiss unless NGENUITY is running. That's why it now uses VB-CABLE.
 - Over Bluetooth, a headset only carries sound. Battery and headset settings need the USB dongle.
 - Headroom asks before it first replaces the equaliser curve on a Cloud III S, because the old one can't be read back. It keeps a copy of the last sound you selected in NGENUITY, or your PC can shape the sound instead.
-- Voice clean-up adds about 55 ms of delay. Headroom surround and the PC equaliser add about 35 ms. For competitive shooters, use DTS with the equaliser on the headset.
+- With voice clean-up, others hear you about a tenth of a second later, mostly because of VB-CABLE. It doesn't delay your game sound. Headroom surround and the PC equaliser add about 35 ms. For competitive shooters, use DTS with the equaliser on the headset.
 - If the helper crashes, your sound goes back to the headset by itself and the helper restarts.
-- To remove Headroom, use **Remove from this PC** in Settings, then delete `Headroom.exe`.
+- To remove Headroom, use **Remove from this PC** in Settings, then delete `Headroom.exe`. If Headroom installed VB-CABLE, it asks whether to remove that too.
 
 ## Build it yourself
 

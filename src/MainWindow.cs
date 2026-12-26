@@ -52,6 +52,7 @@ namespace Headroom
             Get<Button>("PickOutput").Click += delegate { PickDevice(false); };
             Get<Button>("PickMic").Click += delegate { PickDevice(true); };
             Get<Button>("GetCable").Click += delegate { SetUpCable(); };
+            Get<Button>("StartClean").Click += delegate { error = null; offerHelper = false; SetTray(true); };
             Get<Button>("Donate").Click += delegate { Launch("https://vb-audio.com/Cable/"); };
             Get<Button>("Report").Click += delegate { Launch("https://github.com/calin-andrei-rotaru/headroom/issues/new"); };
             Get<Button>("Remove").Click += delegate { Remove(); };
@@ -203,12 +204,13 @@ namespace Headroom
             foreach (RadioButton c in Get<WrapPanel>("NoiseChips").Children) c.IsChecked = i++ == o.Noise;
             Get<CheckBox>("Rumble").IsChecked = o.Rumble; Get<CheckBox>("Level").IsChecked = o.Level;
             Get<CheckBox>("Sharp").IsChecked = o.Sharp; Get<CheckBox>("Clarity").IsChecked = o.Clarity;
+            Get<Button>("StartClean").Visibility = Seen(live && cable && o.Any && !TrayIcon.Running);
             bool ready = cable || !live, waiting = !ready && Cable.Waiting(settings.Folder);
             Get<StackPanel>("CleanOptions").Visibility = Seen(ready); Get<Button>("GetCable").Visibility = Seen(!ready && !waiting);
             Get<Button>("GetCable").IsEnabled = !settingUp; Get<Button>("GetCable").Content = settingUp ? "Setting up…" : "Set up clean microphone";
             Get<TextBlock>("CleanHint").Text = waiting ? "Almost done. Restart your PC to finish setting up the clean microphone."
                 : !ready ? "Gives Discord and games a second microphone, without the noise around you. Windows will ask for permission to add it."
-                : o.Any && live && !TrayIcon.Running ? "Saved, but the helper is off, so other apps still hear your plain mic."
+                : o.Any && live && !TrayIcon.Running ? "Not on yet: other apps still hear your plain mic. The clean one needs Headroom's helper, which starts with Windows and sits by the clock."
                 : "In Discord and games, choose the Default mic or \"CABLE Output\".";
         }
 
