@@ -86,6 +86,7 @@ namespace Headroom
             engineTimer.Tick += delegate { Guard(delegate { engine.Tick(settings); }); };
             engineTimer.Start();
             usb.Interval = 1500; usb.Tick += delegate { usb.Stop(); Render(); }; // Windows needs a moment to list a new sound device
+            Guard(delegate { Cable.PutBack(Settings.DefaultFolder); });
             Guard(delegate { Virtual.Release(true); Virtual.Release(false); }); // in case the last run ended badly
             Render(); icon.Visible = true;
             asked = true;
@@ -271,7 +272,7 @@ namespace Headroom
         public static void DeleteFiles(string folder)
         {
             if (!Directory.Exists(folder)) return;
-            foreach (string f in new[] { "settings.txt", "settings.txt.new", "speakers.txt", "microphone.txt" }) File.Delete(Path.Combine(folder, f));
+            foreach (string f in new[] { "settings.txt", "settings.txt.new", "speakers.txt", "microphone.txt", "cable.txt" }) File.Delete(Path.Combine(folder, f));
             if (Directory.GetFileSystemEntries(folder).Length == 0) Directory.Delete(folder);
         }
     }

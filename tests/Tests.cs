@@ -88,7 +88,7 @@ namespace Headroom
             if (a.Length > 0 && a[0] == "hold") return Hold();
             if (a.Length > 0 && a[0] == "periods") return Periods();
             if (a.Length > 0 && a[0] == "blocks") return Blocks();
-            if (a.Length > 0 && a[0] == "cable") return Cable();
+            if (a.Length > 0 && a[0] == "cable") return CableTone();
             if (a.Length > 0 && a[0] == "crash") return Crash();
             if (a.Length > 0 && a[0] == "handover") return Handover();
             if (a.Length > 0 && a[0] == "delay") return DelayTest(a);
@@ -196,6 +196,14 @@ namespace Headroom
 
         static void Safety(string dir)
         {
+            string noteDir = Path.Combine(dir, "note"), note = Path.Combine(noteDir, "cable.txt"); Directory.CreateDirectory(noteDir);
+            Is(false, Cable.Waiting(noteDir), "no restart is asked for before setup"); File.WriteAllText(note, "");
+            if (!Virtual.HasCable) Is(true, Cable.Waiting(noteDir), "a restart is asked for after setup");
+            File.SetLastWriteTimeUtc(note, DateTime.UtcNow.AddYears(-1)); Is(false, Cable.Waiting(noteDir), "a failed setup is offered again after a restart"); Directory.Delete(noteDir, true);
+            var held = new List<FileStream>(); string box = Path.Combine(dir, "cable"); Cable.Unpack(box, held); string setup = Path.Combine(box, "VBCABLE_Setup_x64.exe");
+            Is(31, held.Count, "VB-CABLE is unpacked whole"); Is(true, Cable.Signed(setup) && Cable.Signed(Path.Combine(box, "VBCABLE_Setup.exe")), "its installers are signed"); Is(false, Cable.Signed(System.Reflection.Assembly.GetEntryAssembly().Location), "an unsigned file is noticed");
+            bool swapped = true; try { File.WriteAllText(setup, "x"); } catch (IOException) { swapped = false; } Is(false, swapped, "nobody can swap the installer"); foreach (var f in held) f.Dispose();
+            var cut = File.ReadAllBytes(setup); cut[5000] ^= 1; File.WriteAllBytes(setup, cut); Is(false, Cable.Signed(setup), "a changed installer is refused"); Directory.Delete(box, true);
             var s = new Settings(Path.Combine(dir, "eq")); Model cloud = Headroom.Model.All[0], other = Headroom.Model.All[1];
             Is(false, s.EqAllowed, "a new user is asked first"); Is(false, s.ShapeOnPc(cloud), "headset shapes its own sound"); Is(true, s.ShapeOnPc(other), "others use the PC"); Is(true, s.ShapeOnPc(null), "so do other brands");
             Is(null, s.PcCurve(other), "nothing chosen, nothing applied"); s.Current = new double[10]; Is(null, s.PcCurve(other), "flat needs no work"); s.Current[2] = 3; Is(s.Current, s.PcCurve(other), "a curve is applied"); s.EqOff = true; Is(null, s.PcCurve(other), "comparing plays flat");
@@ -330,7 +338,7 @@ namespace Headroom
         }
 
         // A tone straight into the cable, with normal and small blocks: what does its far end hear?
-        static int Cable()
+        static int CableTone()
         {
             StandIn(); var into = Virtual.MicInput; var far = Virtual.MicOutput;
             foreach (int queue in new[] { 0, 288, 480, 960 }) foreach (bool readSmall in new[] { false, true })

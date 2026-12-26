@@ -25,9 +25,9 @@ if (-not (Test-Path $ico)) {
 }
 
 $refs = "$wpf\PresentationFramework.dll", "$wpf\PresentationCore.dll", "$wpf\WindowsBase.dll", "$wpf\UIAutomationTypes.dll",
-    "$net\System.Xaml.dll", "$net\System.Web.Extensions.dll", "$net\System.Runtime.WindowsRuntime.dll", $facade,
+    "$net\System.Xaml.dll", "$net\System.Web.Extensions.dll", "$net\System.IO.Compression.dll", "$net\System.Runtime.WindowsRuntime.dll", $facade,
     "$meta\Windows.Media.winmd", "$meta\Windows.Foundation.winmd" | ForEach-Object { "/r:$_" }
-$common = @('/nologo', '/optimize+', '/platform:anycpu', '/warn:4', "/res:$root\src\MainWindow.xaml,MainWindow.xaml", "/res:$root\src\rnnoise.bin,rnnoise.bin") + $refs
+$common = @('/nologo', '/optimize+', '/platform:anycpu', '/warn:4', "/res:$root\src\MainWindow.xaml,MainWindow.xaml", "/res:$root\src\rnnoise.bin,rnnoise.bin", "/res:$root\third-party\VBCABLE_Driver_Pack46.zip,vbcable.zip") + $refs
 $lib = Get-ChildItem "$root\src\*.cs" | Where-Object Name -ne 'Program.cs' | ForEach-Object FullName
 
 & "$net\csc.exe" @common /target:winexe "/win32icon:$ico" "/out:$root\Headroom.exe" $lib "$root\src\Program.cs"
