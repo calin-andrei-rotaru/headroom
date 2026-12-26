@@ -8,7 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("0.11.0.0")] // shown in the pictures
+[assembly: System.Reflection.AssemblyVersion("0.12.0.0")] // shown in the pictures
 namespace Headroom
 {
     // Answers like the real dongle.
@@ -83,6 +83,9 @@ namespace Headroom
         {
             if (a.Length > 0 && a[0] == "status") return Status();
             if (a.Length > 0 && a[0] == "live") return Live();
+            if (a.Length > 0 && a[0] == "leaks") return Leaks();
+            if (a.Length > 0 && a[0] == "mute") return RealMute();
+            if (a.Length > 1 && a[0] == "light") return LightTest(a[1]);
             if (a.Length > 0 && a[0] == "dts") return Dts();
             if (a.Length > 0 && a[0] == "audio") return Audio();
             if (a.Length > 0 && a[0] == "eq") return Eq();
@@ -97,7 +100,7 @@ namespace Headroom
             if (a.Length > 0 && a[0] == "engine") { if (a.Length > 1) micOnly = true; return EngineTest(); }
             string dir = Path.Combine(Path.GetTempPath(), "headroom-test-" + Guid.NewGuid().ToString("N"));
             if (a.Length > 1 && a[0] == "shots") { Shots(a[1], dir); Console.WriteLine(passed + " passed, " + failed + " failed"); return failed; }
-            try { Packets(); Device(); Models(); Devices(); Equaliser(); Surround(); Presets(dir); Safety(dir); Games(dir); if (a.Length > 0) Shots(a[0], dir); }
+            try { Packets(); Device(); Models(); Devices(); Equaliser(); Surround(); Presets(dir); Mute(dir); Safety(dir); Games(dir); if (a.Length > 0) Shots(a[0], dir); }
             finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;
@@ -264,6 +267,98 @@ namespace Headroom
             Is(0, others, "only the chosen speaker plays"); Is(true, loud > 1500 && loud < 9000, "test volume is moderate");
             File.WriteAllText(Path.Combine(dir, "settings.txt"), "junk\npreset|x|1,2\ncurrent|99,0,0,0,0,0,0,0,0,NaN\n");
             Is(null, new Settings(dir).Find("x"), "damaged lines are skipped");
+        }
+
+        static void Mute(string dir)
+        {
+            var r = new MuteRule(); bool[] live = { false }, off = { true };
+            Is(false, r.Step(false, live, false, 0), "both live"); Is(true, r.Step(true, live, false, 5000), "headset button mutes Windows"); Is(true, r.Step(true, off, false, 5500), "and stays");
+            Is(false, r.Step(false, off, false, 9000), "headset button unmutes Windows"); r.Step(false, live, false, 9500);
+            Is(true, r.Step(false, off, false, 12000), "muting in Windows mutes the headset"); Is(true, r.Step(false, off, false, 12500), "waits while the headset follows"); Is(true, r.Step(true, off, false, 12900), "headset followed");
+            Is(false, r.Step(true, live, false, 20000), "unmuting in Windows unmutes the headset"); Is(true, r.Step(true, live, false, 23000), "a headset that won't follow wins");
+            r = new MuteRule(); Is(true, r.Step(false, off, false, 0), "a muted mic is never opened at the start"); r = new MuteRule(); Is(true, r.Step(true, live, false, 0), "nor a muted headset");
+            Is(true, r.Step(true, new bool[0], false, 5000), "works without another mic"); Is(true, r.Step(true, live, true, 6000), "a new mic starts muted while you're muted");
+            r = new MuteRule(); r.Step(false, live, false, 0); Is(true, r.Step(false, new[] { false, true }, false, 5000), "one of two mics is enough");
+
+            var p = new DoublePress(); Is(false, p.Step(false, false, 0), "first look isn't a press"); Is(false, p.Step(true, false, 1000), "one press"); Is(true, p.Step(false, false, 1400), "two quick presses"); Is(false, p.Step(true, false, 1700), "a third starts again");
+            Is(false, p.Step(false, false, 3000), "a slow second press is just a mute"); Is(false, p.Step(false, false, 3100), "no change, no press"); Is(false, p.Step(true, true, 3200), "Headroom's own mute doesn't count"); Is(false, p.Step(false, false, 3400), "nor as the first half");
+
+            var s = new Steady(); int wait; Is(false, s.Step(false, true, 0, out wait), "off at the start is off"); Is(true, s.Step(true, true, 100, out wait), "on at once");
+            Is(true, s.Step(false, true, 1000, out wait), "a short gap is ignored"); Is(2000, wait, "looks again after two seconds"); Is(true, s.Step(true, true, 2000, out wait), "back in time");
+            s.Step(false, true, 5000, out wait); Is(false, s.Step(false, true, 7000, out wait), "really off after two seconds"); Is(0, wait, "nothing left to wait for");
+            s.Step(true, true, 8000, out wait); s.Step(false, false, 9000, out wait); Is(5000, wait, "a resetting dongle gets longer"); Is(true, s.Step(false, false, 13000, out wait), "still waiting"); Is(false, s.Step(false, false, 14000, out wait), "unplugged");
+
+            var a = new Settings(Path.Combine(dir, "mute")); Is(15, a.LowBattery, "battery warning as before"); Is(0, a.Light, "light is off at first"); Is(false, a.AutoMic || a.SyncMute || a.PressTwice, "nothing new switches itself on");
+            a.AutoMic = a.SyncMute = a.PressTwice = true; a.Light = 2; a.Corner = 1; a.LowBattery = 0; a.Save(); a = new Settings(a.Folder); Is(true, a.AutoMic && a.SyncMute && a.PressTwice && a.Light == 2 && a.Corner == 1 && a.LowBattery == 0, "mute settings are kept");
+            File.WriteAllText(Path.Combine(a.Folder, "settings.txt"), "light|9|x\nlowbattery|-4\n"); a = new Settings(a.Folder); Is(true, a.Light == 0 && a.Corner == 3 && a.LowBattery == 15, "bad values are ignored");
+            using (var on = MicLight.Picture(44, false, 1)) using (var no = MicLight.Picture(44, true, 1)) { Is(true, on.GetPixel(22, 22).G > 150, "green while live"); Is(true, no.GetPixel(22, 22).B > 200 && no.GetPixel(26, 18).R > 200 && no.GetPixel(26, 18).G < 60, "red with a white line while muted"); Is(0, (int)no.GetPixel(1, 1).A, "see-through around it"); }
+        }
+
+        // Uses the real headset, with the clean microphone as the default. Restores everything.
+        static int RealMute()
+        {
+            var own = Endpoint.Find(true); var clean = Virtual.MicOutput; if (own == null || clean == null || Mixer.InUse(own.Id) || Mixer.InUse(clean.Id)) { Console.WriteLine("No headset and clean mic, or an app is listening. Nothing was changed."); return 1; }
+            string[] before = { Endpoint.DefaultId(0, true), Endpoint.DefaultId(1, true), Endpoint.DefaultId(2, true) }; bool ownWas = own.Muted, cleanWas = clean.Muted; bool? was = null;
+            string dir = Path.Combine(Path.GetTempPath(), "headroom-test-" + Guid.NewGuid().ToString("N")); var time = System.Diagnostics.Stopwatch.StartNew();
+            using (var h = new Headset(HidTransport.Find))
+                try
+                {
+                    h.Refresh(); if (!Until(delegate { return h.State.MicMuted != null; })) { Console.WriteLine("The headset is off."); return 1; }
+                    was = h.State.MicMuted; h.SetMicMute(false); own.Muted = clean.Muted = false; Endpoint.MakeDefault(clean.Id); Until(delegate { return h.State.MicMuted == false; });
+                    var m = new MicWatch(); long sent = -5000;
+                    Func<Func<bool>, bool> settles = delegate(Func<bool> ok)
+                    {
+                        for (int i = 0; i < 12; i++) { m.Look(); bool? want = m.Match(h.State.MicMuted == true, time.ElapsedMilliseconds); if (want != null && time.ElapsedMilliseconds - sent > 1000) { sent = time.ElapsedMilliseconds; h.SetMicMute(want.Value); } if (i > 3 && ok()) return true; Thread.Sleep(250); }
+                        return false;
+                    };
+                    Is(true, settles(delegate { return !clean.Muted && h.State.MicMuted == false; }), "both live"); Is(true, m.OnHeadset, "the clean mic counts as the headset's");
+                    h.SetMicMute(true); Is(true, settles(delegate { return clean.Muted && h.State.MicMuted == true; }), "headset mute reaches Windows"); Is(true, m.Silent(true), "light would be red"); Is(false, own.Muted, "the headset's own switch is left alone");
+                    clean.Muted = false; Is(true, settles(delegate { return !clean.Muted && h.State.MicMuted == false; }), "unmuting in Windows reaches the headset");
+                    own.Muted = true; Is(true, settles(delegate { return clean.Muted && h.State.MicMuted == true; }), "muting the headset's mic in Windows reaches both");
+                    h.SetMicMute(false); Is(true, settles(delegate { return !clean.Muted && !own.Muted && h.State.MicMuted == false; }), "the headset button clears both");
+                    var sw = new Switcher(dir, true); var pc = sw.Other(); Console.WriteLine("Other microphone: " + (pc == null ? "none" : pc.Name));
+                    if (pc != null)
+                    {
+                        bool pcWas = pc.Muted; try
+                        {
+                            sw.Swap(false); Is(pc.Id, Endpoint.DefaultId(2, true), "two presses move to the other mic"); settles(delegate { return true; }); Is(false, m.OnHeadset, "and it's noticed");
+                            h.SetMicMute(true); Is(true, settles(delegate { return pc.Muted; }), "the headset button mutes the other mic"); h.SetMicMute(false); Is(true, settles(delegate { return !pc.Muted; }), "and unmutes it");
+                            sw.Swap(true); Is(own.Id, Endpoint.DefaultId(2, true), "two presses move back");
+                        }
+                        finally { pc.Muted = pcWas; }
+                    }
+                }
+                finally
+                {
+                    for (int i = 0; i < 3; i++) if (before[i] != null) Endpoint.MakeDefault(before[i], i);
+                    own.Muted = ownWas; clean.Muted = cleanWas; Thread.Sleep(200); if (was != null) { h.SetMicMute(was.Value); Thread.Sleep(400); Is(was, h.State.MicMuted, "headset restored"); }
+                    if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                }
+            Is(string.Join(",", before), Endpoint.DefaultId(0, true) + "," + Endpoint.DefaultId(1, true) + "," + Endpoint.DefaultId(2, true), "microphones restored");
+            Console.WriteLine("Mute: " + passed + " passed, " + failed + " failed"); return failed;
+        }
+
+        // Shows the light in each corner for a moment and saves what that corner of the screen looks like.
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+        static int LightTest(string folder)
+        {
+            Directory.CreateDirectory(folder); SetProcessDPIAware(); // like the helper
+            using (var l = new MicLight())
+                for (int i = 0; i < 4; i++)
+                {
+                    l.Set(i % 2 == 0, i); for (int t = 0; t < 30; t++) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(20); }
+                    using (var b = new System.Drawing.Bitmap(l.Width, l.Height)) { using (var g = System.Drawing.Graphics.FromImage(b)) g.CopyFromScreen(l.Location, System.Drawing.Point.Empty, b.Size); b.Save(Path.Combine(folder, "light" + i + ".png")); int c = b.Width / 2; Is(i % 2 == 0, b.GetPixel(c, c).B > 150, "corner " + i + " at " + l.Location); }
+                }
+            Console.WriteLine("Light: " + passed + " passed, " + failed + " failed"); return failed;
+        }
+
+        // The helper runs for days, so nothing it repeats may leave handles open.
+        static int Leaks()
+        {
+            StandIn(); var sp = Endpoint.Find(false); var watch = new MicWatch(); var me = System.Diagnostics.Process.GetCurrentProcess();
+            Action all = delegate { var c = Virtual.MicOutput; if (c != null) Mixer.InUse(c.Id); if (sp != null) { bool m = sp.Muted; } Endpoint.Find(true); Endpoint.Find(false); Endpoint.DefaultName(); watch.Look(); watch.Silent(false); };
+            all(); GC.Collect(); GC.WaitForPendingFinalizers(); me.Refresh(); int before = me.HandleCount; for (int i = 0; i < 200; i++) all(); me.Refresh();
+            Console.WriteLine("Handles: " + before + " before, " + me.HandleCount + " after 200 rounds"); Is(true, me.HandleCount - before < 40, "no handles left open"); return failed;
         }
 
         static int Status()
@@ -657,7 +752,7 @@ Pipe.SmallCable = a[k].EndsWith("small"); a[k] = a[k].Replace("small", ""); Pipe
         {
             StandIn();
             var s = new Settings(Path.Combine(Path.GetTempPath(), "headroom-none")); s.Mic.Noise = 2; s.OwnSurround = true;
-            var e = new Engine(); e.Apply(s, true, null); Console.WriteLine("ready"); Console.ReadLine(); Environment.FailFast("Headroom crash test"); return 0;
+            var e = new Engine(); e.Apply(s, true, null); Console.WriteLine("ready"); Console.ReadLine(); Guardian.CrashQuickly(); var t = new Thread(delegate() { throw new InvalidOperationException("Headroom crash test"); }); t.Start(); t.Join(); return 0;
         }
 
         static int Crash()
@@ -674,7 +769,7 @@ Pipe.SmallCable = a[k].EndsWith("small"); a[k] = a[k].Replace("small", ""); Pipe
                     bool restart = false; var w = new Thread(delegate() { restart = Guardian.Wait(p.Id.ToString()); }); w.Start(); if (crash) Thread.Sleep(21000); else Thread.Sleep(300);
                     var t = System.Diagnostics.Stopwatch.StartNew(); if (crash) p.StandardInput.WriteLine(); else p.Kill(); w.Join(20000);
                     Console.WriteLine((crash ? "Crash" : "Ended in Task Manager") + ": repaired after " + t.ElapsedMilliseconds + " ms, restart=" + restart);
-                    Is(sp.Id, Endpoint.DefaultId(0), "sound is back on the headset"); Is(mi.Id, Endpoint.DefaultId(0, true), "mic is back"); Is(crash, restart, "only restarts after a crash");
+                    Is(sp.Id, Endpoint.DefaultId(0), "sound is back on the headset"); Is(mi.Id, Endpoint.DefaultId(0, true), "mic is back"); Is(crash, restart, "only restarts after a crash"); Is(true, t.ElapsedMilliseconds < 3000, "sound is back within three seconds");
                 }
             }
             finally { for (int i = 0; i < 3; i++) { if (before[i] != null) Endpoint.MakeDefault(before[i], i); if (mics[i] != null) Endpoint.MakeDefault(mics[i], i); } sp.Level = level; }
@@ -792,7 +887,7 @@ Pipe.SmallCable = a[k].EndsWith("small"); a[k] = a[k].Replace("small", ""); Pipe
             var app = new Application(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             foreach (string page in new[] { "Home", "Sound", "Surround", "Mic", "Apps", "Settings" }) Shot(folder, "real-" + page, dir, true, true, 960, page);
             Shot(folder, "light-Home", dir, false, true, 960, "Home");
-            Shot(folder, "demo-Settings", dir, true, true, 960, "Settings");
+            Shot(folder, "demo-Settings", dir, true, true, 960, "Settings"); Shot(folder, "demo-Mute", dir, true, true, 960, "Settings"); Shot(folder, "light-Mute", dir, false, true, 960, "Settings");
             Shot(folder, "demo-Room", dir, true, true, 960, "Surround");
             foreach (string page in new[] { "Home", "Sound", "Mic" }) Shot(folder, "demo-" + page, dir, true, true, 960, page);
             Shot(folder, "light-Sound", dir, false, true, 960, "Sound");
@@ -803,7 +898,7 @@ Pipe.SmallCable = a[k].EndsWith("small"); a[k] = a[k].Replace("small", ""); Pipe
 
         static void Shot(string folder, string name, string dir, bool dark, bool plugged, double width, string page)
         {
-            var settings = new Settings(Path.Combine(dir, name)); settings.Games.Add(new Game { Exe = "example-game", Sound = "Footsteps" }); settings.OwnSurround = name == "demo-Room"; if (name == "demo-Room" || name == "demo-Mic") { settings.Mic.Noise = 2; settings.Mic.Rumble = true; }
+            var settings = new Settings(Path.Combine(dir, name)); settings.Games.Add(new Game { Exe = "example-game", Sound = "Footsteps" }); settings.OwnSurround = name == "demo-Room"; if (name == "demo-Settings" || name.EndsWith("Mute")) { settings.SyncMute = true; settings.Light = 1; } if (name == "demo-Room" || name == "demo-Mic") { settings.Mic.Noise = 2; settings.Mic.Rumble = true; }
             if (plugged && !name.StartsWith("real")) { settings.Active = settings.Presets[settings.Presets.Count - 1].Name; settings.Current = settings.Presets[settings.Presets.Count - 1].Gains; }
             if (name.StartsWith("ask")) { settings.Current = null; settings.Active = null; settings.EqAllowed = false; }
             var f = new FakeHeadset();
@@ -811,7 +906,7 @@ Pipe.SmallCable = a[k].EndsWith("small"); a[k] = a[k].Replace("small", ""); Pipe
             var other = new FakeModel(Headroom.Model.From("vid_03f0&pid_098d"), 4, "21 BB 03 00", "21 BB 03 02", "21 BB 0B 00", "21 BB 0B 62", "21 BB 0C 00", "21 BB 0C 00", "21 BB 0A 00", "21 BB 0A 00", "21 BB 05 00", "21 BB 05 01", "21 BB 09 00", "21 BB 09 01", "21 BB 07 00", "21 BB 07 1E");
             var h = new Headset(real ? (Func<ITransport>)HidTransport.Find : delegate { return !plugged ? null : name.StartsWith("other") ? other : (ITransport)f; });
             var main = new MainWindow(h, settings, real, dark); var w = main.Window; main.Show(page);
-            w.Width = width; w.Height = page == "Surround" ? 960 : page == "Settings" ? 1300 : 700; w.Left = -4000; w.WindowStartupLocation = WindowStartupLocation.Manual; w.ShowActivated = false; w.ShowInTaskbar = false;
+            w.Width = width; w.Height = page == "Surround" ? 960 : page == "Settings" ? 1900 : 700; w.Left = -4000; w.WindowStartupLocation = WindowStartupLocation.Manual; w.ShowActivated = false; w.ShowInTaskbar = false;
             w.Show();
             if (name.StartsWith("ask"))
             {
@@ -829,6 +924,7 @@ Pipe.SmallCable = a[k].EndsWith("small"); a[k] = a[k].Replace("small", ""); Pipe
             }
             DateTime end = DateTime.Now.AddMilliseconds(900);
             while (DateTime.Now < end) { w.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); Thread.Sleep(15); }
+            if (name.EndsWith("Mute")) { ((System.Windows.Controls.ScrollViewer)w.FindName("Scroll")).ScrollToEnd(); w.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); }
             var root = (FrameworkElement)w.Content;
             var bmp = new RenderTargetBitmap((int)root.ActualWidth + 40, (int)root.ActualHeight + 40, 96, 96, PixelFormats.Pbgra32);
             var v = new DrawingVisual();

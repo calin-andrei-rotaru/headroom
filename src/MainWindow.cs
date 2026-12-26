@@ -50,6 +50,12 @@ namespace Headroom
             Window.StateChanged += delegate { if (Window.WindowState == WindowState.Minimized && settings.ToTray) Tuck(); };
             Window.Closed += delegate { if (tucked != null) tucked.Dispose(); };
             OnToggle("AutoSwitch", delegate(bool on) { settings.AutoSwitch = on; SaveSettings(); });
+            OnToggle("AutoMic", delegate(bool on) { settings.AutoMic = on; SaveSettings(); });
+            OnToggle("SyncMute", delegate(bool on) { settings.SyncMute = on; SaveSettings(); });
+            OnToggle("PressTwice", delegate(bool on) { settings.PressTwice = on; SaveSettings(); });
+            Choices("LowBattery", "Low battery warning ", new[] { "Off", "10%", "15%", "20%", "30%" }, delegate(int i) { settings.LowBattery = levels[i]; });
+            Choices("Light", "Microphone light ", new[] { "Off", "While muted", "Always" }, delegate(int i) { settings.Light = i; });
+            Choices("Corner", "Light in the corner at the ", new[] { "Top left", "Top right", "Bottom left", "Bottom right" }, delegate(int i) { settings.Corner = i; });
             OnToggle("Tray", SetTray);
             OnToggle("EqOnPc", SetEqOnPc);
             Get<Button>("PickOutput").Click += delegate { PickDevice(false); };
@@ -207,6 +213,9 @@ namespace Headroom
             bool helper = live && TrayIcon.StartsWithWindows;
             Get<CheckBox>("Tray").IsChecked = helper;
             Get<StackPanel>("HelperOptions").Visibility = Seen(helper || !live);
+            Get<Border>("MuteCard").Visibility = Seen(helper || !live); Get<StackPanel>("MuteButtonOptions").Visibility = Seen(model == null || model.Can(Topic.Mute));
+            Get<CheckBox>("AutoMic").IsChecked = settings.AutoMic; Get<CheckBox>("SyncMute").IsChecked = settings.SyncMute; Get<CheckBox>("PressTwice").IsChecked = settings.PressTwice;
+            Chosen("LowBattery", Array.IndexOf(levels, settings.LowBattery)); Chosen("Light", settings.Light); Chosen("Corner", settings.Corner); Get<StackPanel>("CornerPanel").Visibility = Seen(settings.Light > 0);
             Get<CheckBox>("AutoSwitch").IsChecked = settings.AutoSwitch; Get<CheckBox>("ToTray").IsChecked = settings.ToTray;
             if (tucked != null) tucked.Show(TuckTip(), Muted(s));
             Get<Button>("GameHelper").Visibility = Get<TextBlock>("GameHint").Visibility = helper || settings.Games.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -475,6 +484,20 @@ namespace Headroom
             }
             SelectChip();
         }
+
+        static readonly int[] levels = { 0, 10, 15, 20, 30 };
+
+        // A row of chips where exactly one is on. The text before it is read out by screen readers.
+        void Choices(string panel, string spoken, string[] names, Action<int> pick)
+        {
+            for (int i = 0; i < names.Length; i++)
+            {
+                int n = i; var c = Chip(names[i], panel); AutomationProperties.SetName(c, spoken + names[i].ToLower());
+                c.Click += delegate { pick(n); SaveSettings(); Render(); };
+                Get<WrapPanel>(panel).Children.Add(c);
+            }
+        }
+        void Chosen(string panel, int which) { int i = 0; foreach (RadioButton c in Get<WrapPanel>(panel).Children) c.IsChecked = i++ == which; }
 
         RadioButton Chip(string text, string group)
         {

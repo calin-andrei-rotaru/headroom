@@ -28,12 +28,35 @@ namespace Headroom
         }
     }
 
-    // Moves Windows sound to the headset when it turns on, and back to your speakers when it turns off.
+    // Moves Windows sound (or the microphone) to the headset when it turns on, and back when it turns off.
     public sealed class Switcher
     {
-        readonly string file;
+        readonly string file; readonly bool mic;
         bool? last;
-        public Switcher(string folder) { file = Path.Combine(folder, "speakers.txt"); }
+        public Switcher(string folder, bool microphone = false) { mic = microphone; file = Path.Combine(folder, mic ? "othermic.txt" : "speakers.txt"); }
+
+        string[] Saved { get { var s = File.Exists(file) ? File.ReadAllLines(file) : new string[0]; return s.Length == 3 ? s : null; } } // one line per role
+
+        // The device to use without the headset: the one used before it, or the only other one there is.
+        public Endpoint Other()
+        {
+            var h = Endpoint.Find(mic); var rest = Endpoint.All(mic).FindAll(delegate(Endpoint e) { return h == null || e.Id != h.Id; }); var s = Saved;
+            return (s == null ? null : rest.Find(delegate(Endpoint e) { return e.Id == s[0]; })) ?? (rest.Count == 1 ? rest[0] : null);
+        }
+
+        void Remember()
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            File.WriteAllLines(file, new[] { Endpoint.DefaultId(0, mic) ?? "", Endpoint.DefaultId(1, mic) ?? "", Endpoint.DefaultId(2, mic) ?? "" });
+        }
+
+        // Changes to the headset or away from it at once. Returns the device's name, or null if there is no other.
+        public string Swap(bool toHeadset)
+        {
+            var e = toHeadset ? Endpoint.Find(mic) : Other(); if (e == null) return null;
+            if (toHeadset) Remember();
+            Endpoint.MakeDefault(e.Id); return e.Short;
+        }
 
         public static string Decide(bool linked, bool? last, bool headsetIsDefault, string speakers)
         {
@@ -46,19 +69,17 @@ namespace Headroom
             if (last == linked) return;
             bool? was = last; last = linked;
             if (!enabled) return;
-            var h = Endpoint.Find(false);
+            var h = Endpoint.Find(mic);
             if (h == null || !h.IsUsb) return; // leaves Bluetooth to Windows
-            string[] saved = File.Exists(file) ? File.ReadAllLines(file) : new string[0]; // one line per role
-            string act = Decide(linked, was, h.IsDefault, saved.Length == 3 ? saved[0] : null);
-            if (act == "headset")
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(file));
-                File.WriteAllLines(file, new[] { Endpoint.DefaultId(0) ?? "", Endpoint.DefaultId(1) ?? "", Endpoint.DefaultId(2) ?? "" });
-                Endpoint.MakeDefault(h.Id);
-            }
+            var other = linked ? null : Other();
+            string act = Decide(linked, was, h.IsDefault, other == null ? null : other.Id);
+            if (act == "headset") { Remember(); Endpoint.MakeDefault(h.Id); }
             else if (act == "speakers")
-                for (int role = 0; role < 3; role++)
-                    if (saved[role] != "" && Endpoint.Open(saved[role]) != null) Endpoint.MakeDefault(saved[role], role);
+            {
+                Endpoint.MakeDefault(other.Id); var saved = Saved; var all = Endpoint.All(mic);
+                for (int role = 1; saved != null && saved[0] == other.Id && role < 3; role++)
+                    if (saved[role] != h.Id && all.Exists(delegate(Endpoint e) { return e.Id == saved[role]; })) Endpoint.MakeDefault(saved[role], role);
+            }
         }
     }
 

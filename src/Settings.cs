@@ -27,6 +27,9 @@ namespace Headroom
         public double Width = 0.5, Distance = 0.3; // Headroom surround, 0 to 1
         public MicOptions Mic = new MicOptions();
         public int MuteKey, SoundKey; // see Shortcut; 0 = none
+        public bool AutoMic, SyncMute, PressTwice; // microphone follows the headset; mute matches Windows; two presses change microphone
+        public int Light, Corner = 3;     // on-screen mic light: 0 off, 1 while muted, 2 always; see MicLight.Set
+        public int LowBattery = 15;       // percent, 0 = no warning
         public readonly List<Preset> Presets = new List<Preset>();
         public string Active;        // last preset applied from this app
         public double[] Current;     // last curve sent from this app; null = never sent
@@ -97,6 +100,11 @@ namespace Headroom
             if (Current != null) s.AppendLine("current|" + Join(Current));
             foreach (var p in Presets) if (!p.BuiltIn) s.AppendLine("preset|" + p.Name + "|" + Join(p.Gains));
             if (AutoSwitch) s.AppendLine("autoswitch");
+            if (AutoMic) s.AppendLine("automic");
+            if (SyncMute) s.AppendLine("syncmute");
+            if (PressTwice) s.AppendLine("presstwice");
+            s.AppendLine("light|" + Light + "|" + Corner);
+            s.AppendLine("lowbattery|" + LowBattery);
             if (EqOnPc) s.AppendLine("eqonpc");
             if (ToTray) s.AppendLine("totray");
             if (EqAllowed) s.AppendLine("eqallowed");
@@ -125,6 +133,11 @@ namespace Headroom
                 else if (f[0] == "mic" && f.Length == 2) Mic = MicOptions.Load(f[1]);
                 else if (f[0] == "surround" && f.Length == 4) { OwnSurround = f[1] == "1"; Width = Unit(f[2], 0.5); Distance = Unit(f[3], 0.3); }
                 else if (f[0] == "autoswitch") AutoSwitch = true;
+                else if (f[0] == "automic") AutoMic = true;
+                else if (f[0] == "syncmute") SyncMute = true;
+                else if (f[0] == "presstwice") PressTwice = true;
+                else if (f[0] == "light" && f.Length == 3) { Light = Whole(f[1], 2, 0); Corner = Whole(f[2], 3, 3); }
+                else if (f[0] == "lowbattery" && f.Length == 2) LowBattery = Whole(f[1], 50, 15);
                 else if (f[0] == "eqonpc") EqOnPc = true;
                 else if (f[0] == "totray") ToTray = true;
                 else if (f[0] == "eqallowed") EqAllowed = true;
@@ -135,6 +148,8 @@ namespace Headroom
                 else if (f[0] == "game" && f.Length == 4 && f[1] != "") Games.Add(new Game { Exe = f[1], Sound = f[2] == "" ? null : f[2], Surround = f[3] == "" ? null : f[3] });
             }
         }
+
+        static int Whole(string s, int most, int fallback) { int v; return int.TryParse(s, out v) && v >= 0 && v <= most ? v : fallback; }
 
         static double Unit(string s, double fallback)
         {
