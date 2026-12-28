@@ -38,6 +38,13 @@ namespace Headroom
             double w = W(hz), c = Math.Cos(w), g = Math.Pow(10, db / 40), a = Math.Sin(w) / 2 * Math.Sqrt(2), s = 2 * Math.Sqrt(g) * a;
             return Set(g * (g + 1 + (g - 1) * c + s), -2 * g * (g - 1 + (g + 1) * c), g * (g + 1 + (g - 1) * c - s), g + 1 - (g - 1) * c + s, 2 * (g - 1 - (g + 1) * c), g + 1 - (g - 1) * c - s);
         }
+        // How much louder this filter makes a steady tone, as a factor.
+        public double Gain(double hz)
+        {
+            double w = W(hz), c = Math.Cos(w), s = Math.Sin(w), c2 = Math.Cos(2 * w), s2 = Math.Sin(2 * w);
+            double x = b0 + b1 * c + b2 * c2, y = b1 * s + b2 * s2, u = 1 + a1 * c + a2 * c2, v = a1 * s + a2 * s2;
+            return Math.Sqrt((x * x + y * y) / (u * u + v * v));
+        }
         static double W(double hz) { return 2 * Math.PI * hz / 48000; }
     }
 
@@ -121,14 +128,16 @@ namespace Headroom
         // Safe to call while sound is playing.
         public void Set(double[] gains)
         {
-            double most = 0;
             for (int b = 0; b < 10; b++)
             {
-                double g = Math.Max(-Protocol.MaxGain, Math.Min(Protocol.MaxGain, gains[b])); most = Math.Max(most, g);
+                double g = Math.Max(-Protocol.MaxGain, Math.Min(Protocol.MaxGain, gains[b]));
                 for (int c = 0; c < 8; c++) bands[c, b].Peak(hz[b], 1.41, g);
                 used[b] |= g != 0;
             }
-            before = (float)Math.Pow(10, -most / 40); // half the largest boost; the limiter catches the rest
+            // Leaves room for the whole boost, or loud bass would push the limiter and dull everything else. Neighbouring bands add up, so measure the curve.
+            double most = 1;
+            for (double f = 20; f < 20000; f *= 1.06) { double g = 1; for (int b = 0; b < 10; b++) g *= bands[0, b].Gain(f); most = Math.Max(most, g); }
+            before = (float)(1 / most);
         }
         public void Run(float[] x, int at, float[] y, int channels)
         {

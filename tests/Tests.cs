@@ -198,15 +198,21 @@ namespace Headroom
             Is("Arctis 7", new Endpoint { Name = "Headphones (Arctis 7)" }.Short, "short name"); Is("Cloud", new Endpoint { Name = "Cloud" }.Short, "short name without brackets");
         }
 
-        static double Level(PcEq e, double hz) { var x = new float[8]; var y = new float[8]; double sum = 0; for (int i = 0; i < 48000; i++) { x[0] = (float)(0.1 * Math.Sin(2 * Math.PI * hz * i / 48000)); e.Run(x, 0, y, 8); if (i >= 24000) sum += y[0] * y[0]; } return 10 * Math.Log10(sum / 24000 / 0.005); }
+        static double Level(PcEq e, double hz, double size = 0.1) { var x = new float[8]; var y = new float[8]; double sum = 0; for (int i = 0; i < 48000; i++) { x[0] = (float)(size * Math.Sin(2 * Math.PI * hz * i / 48000)); e.Run(x, 0, y, 8); if (i >= 24000) sum += y[0] * y[0]; } return 10 * Math.Log10(sum / 24000 / (size * size / 2)); }
         static void Equaliser()
         {
             var tone = Sine(440.8, 1, 1, -1); Is(0, Breaks(tone, 440), "a slightly bent tone counts as whole"); Array.Clear(tone, 20000, 200); Is(true, Breaks(tone, 440) >= 1, "a 4 ms gap is noticed");
-            var g = new double[10]; g[5] = 6; g[8] = -6; var e = new PcEq(g); // 1 kHz up, 8 kHz down; everything sits 3 dB lower to leave room
+            var g = new double[10]; g[5] = 6; g[8] = -6; var e = new PcEq(g); // 1 kHz up, 8 kHz down; everything sits 6 dB lower to leave room
             double mid = Level(e, 1000), high = Level(e, 8000), low = Level(e, 60);
-            Is(true, Math.Abs(mid - 3) < 0.5 && Math.Abs(high + 9) < 0.5 && Math.Abs(low + 3) < 0.5, "PC equaliser curve (" + mid.ToString("0.0") + ", " + high.ToString("0.0") + ", " + low.ToString("0.0") + " dB)");
+            Is(true, Math.Abs(mid) < 0.5 && Math.Abs(high + 12) < 0.5 && Math.Abs(low + 6) < 0.5, "PC equaliser curve (" + mid.ToString("0.0") + ", " + high.ToString("0.0") + ", " + low.ToString("0.0") + " dB)");
             var loud = new double[10]; for (int i = 0; i < 10; i++) loud[i] = 8; e.Set(loud); var x = new float[8]; var y = new float[8]; float peak = 0; var r = new Random(2);
             for (int i = 0; i < 48000; i++) { for (int c = 0; c < 8; c++) x[c] = (float)(r.NextDouble() * 2 - 1); e.Run(x, 0, y, 8); foreach (float v in y) peak = Math.Max(peak, Math.Abs(v)); } Is(true, peak <= 0.971f, "PC equaliser never clips");
+            foreach (var p in new Settings(Path.Combine(Path.GetTempPath(), "headroom-none")).Presets)
+            {
+                if (!p.BuiltIn) continue; double worst = 0;
+                foreach (double hz in new double[] { 32, 63, 125, 1000, 2000, 4000 }) worst = Math.Max(worst, Math.Abs(Level(new PcEq(p.Gains), hz, 0.95) - Level(new PcEq(p.Gains), hz)));
+                Is(true, worst < 0.1, p.Name + " sounds the same loud as quiet (" + worst.ToString("0.0") + " dB)");
+            }
         }
 
         static void Safety(string dir)
@@ -267,6 +273,11 @@ namespace Headroom
         static void Presets(string dir)
         {
             var s = new Settings(dir);
+            foreach (string name in new[] { "Cloud III S Full", "Cloud III S Deep bass", "Cloud III S Clear" })
+            {
+                var p = s.Find(name); Is(true, p != null && p.BuiltIn && p.Gains.Length == 10, name + " is built in"); if (p == null) continue;
+                Is(true, p.Gains[0] > 0 && p.Gains[1] > 0 && p.Gains[3] <= 0 && p.Gains[7] > 0 && p.Gains[8] < 0, name + " lifts bass and voices, not boom or hiss");
+            }
             Is(null, s.Add(new Preset("flat", false, new double[10])), "built-in names are protected");
             Is(null, s.Add(new Preset("  ", false, new double[10])), "blank name");
             Is("a b", s.Add(new Preset("a|b", false, 1, 2, 3, 4, 5, -6, 7, 8, 0.25, 0)).Name, "separator is cleaned");
