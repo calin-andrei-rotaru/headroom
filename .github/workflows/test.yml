@@ -14,3 +14,12 @@ jobs:
       - name: Build and test against simulated headsets
         shell: powershell
         run: .\build.ps1 -Test
+      - name: Show the checksum for the release notes
+        shell: powershell
+        run: (Get-FileHash Headroom.exe -Algorithm SHA256).Hash.ToLower()
+      - name: Keep the tested Headroom.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: Headroom
+          path: Headroom.exe
+          if-no-files-found: error
