@@ -9,7 +9,7 @@ A small, free Windows app for **HyperX headsets**. It covers most of what NGENUI
 ## What it does
 
 - **Headset:** battery level, mic mute, hearing your own voice (and how loudly), voice prompts and auto power-off.
-- **Sound:** 10-band equaliser with presets, stored on the Cloud III S or applied by your PC. Copy and paste sound codes to share them.
+- **Sound:** 10-band equaliser with presets, three of them made for the Cloud III S, stored on the Cloud III S or applied by your PC. Copy and paste sound codes to share them.
 - **Surround:** switch between DTS Headphone:X, Dolby Atmos and Windows Sonic, or use Headroom's own surround with width and distance controls.
 - **Microphone:** AI noise removal (RNNoise), rumble cut, loudness levelling, softer S sounds and extra clarity.
 - **Apps and games:** app volumes, game and chat balance, and a different sound for each game.

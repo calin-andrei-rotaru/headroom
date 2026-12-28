@@ -50,6 +50,10 @@ namespace Headroom
         {
             file = Path.Combine(folder, "settings.txt");
             Presets.Add(new Preset("Flat", true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+            // Guided by published reviews: fuller lows without the boom around 250 Hz, voices forward, less edge at 8 kHz.
+            Presets.Add(new Preset("Cloud III S Full", true, 4, 4, 2, 0, 0, 0, 1.5, 2, -1, 0));
+            Presets.Add(new Preset("Cloud III S Deep bass", true, 6, 6, 3, -1, 0, 0, 1.5, 2, -1, 0));
+            Presets.Add(new Preset("Cloud III S Clear", true, 2.5, 2.5, 1, -1, 0, 1, 2, 2.5, -1, 0));
             Presets.Add(new Preset("Warm bass", true, 4, 3.5, 2, 1, 0, 0, 0, 0, 0, 0));
             Presets.Add(new Preset("Footsteps", true, -3, -2, -1, 0, 0, 1, 3, 3.5, 2, 0));
             Presets.Add(new Preset("Clear voices", true, -3, -2, 0, 0, 1, 2, 2.5, 1.5, 0, 0));
