@@ -32,7 +32,7 @@ namespace Headroom
         public static List<KeyValuePair<string, string>> Of(string model)
         {
             var found = new List<KeyValuePair<string, string>>();
-            string[] row = Array.Find(files, delegate(string[] f) { return f[0] == model; }), folder = null;
+            string[] row = Array.Find(files, delegate(string[] f) { return f[0] == model; }); string folder = null;
             if (row == null || (folder = Folder ?? Ngenuity2()) == null) return found;
             for (int i = 2; i < row.Length; i++)
             {
