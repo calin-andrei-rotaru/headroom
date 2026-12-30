@@ -64,6 +64,7 @@ Some features need a virtual audio device:
 - With voice clean-up, others hear you about a tenth of a second later, mostly because of VB-CABLE. It doesn't delay your game sound. Headroom surround and the PC equaliser add about 35 ms. For competitive shooters, use DTS with the equaliser on the headset.
 - The mute button and double press need a headset that reports its mute to the PC. The on-screen light can't show over games in exclusive full screen.
 - Headroom only goes online if you ask it to look for updates, or switch that on in Settings. It then asks GitHub for the newest version number, and downloads nothing by itself.
+- Home shows a photo of your headset if NGENUITY 2, the version from the Microsoft Store, is installed. Otherwise it shows a drawing. Click it to pick another colour or your own picture.
 - If the helper crashes, your sound goes back to the headset by itself and the helper restarts.
 - To remove Headroom, use **Remove from this PC** in Settings, then delete `Headroom.exe`. If Headroom installed VB-CABLE, it asks whether to remove that too.
 
@@ -79,7 +80,7 @@ Add `-Test` to run the tests against simulated headsets, or `-Bench` to measure 
 
 ## Credits
 
-Headset commands were worked out with help from [cloud3s-web-control](https://github.com/Tomlacko/cloud3s-web-control) and hardware reports from [HeadsetControl](https://github.com/Sapd/HeadsetControl), then checked against NGENUITY. Other models follow [HyperHeadset](https://github.com/LennardKittner/HyperHeadset) and HeadsetControl. Mute matching, the double press and the on-screen light were inspired by [HeadsetBridge](https://github.com/DeivBoo/headset-bridge). The voice loudness, hold to mute, extra shortcuts, wired Cloud III and technical report follow ideas and protocol notes from [Ungenuity](https://github.com/omarafifi-1/Ungenuity), written afresh for Headroom. Noise removal is a port of [RNNoise](https://github.com/xiph/rnnoise) ([licence](THIRD-PARTY.txt)). Headroom contains no HyperX code or artwork, and was built with [Claude Code](https://claude.com/claude-code).
+Headset commands were worked out with help from [cloud3s-web-control](https://github.com/Tomlacko/cloud3s-web-control) and hardware reports from [HeadsetControl](https://github.com/Sapd/HeadsetControl), then checked against NGENUITY. Other models follow [HyperHeadset](https://github.com/LennardKittner/HyperHeadset) and HeadsetControl. Photos of the headsets belong to HP. Mute matching, the double press and the on-screen light were inspired by [HeadsetBridge](https://github.com/DeivBoo/headset-bridge). The voice loudness, hold to mute, extra shortcuts, wired Cloud III and technical report follow ideas and protocol notes from [Ungenuity](https://github.com/omarafifi-1/Ungenuity), written afresh for Headroom. Noise removal is a port of [RNNoise](https://github.com/xiph/rnnoise) ([licence](THIRD-PARTY.txt)). `Headroom.exe` contains no HyperX code or artwork, and was built with [Claude Code](https://claude.com/claude-code).
 
 VB-CABLE ([www.vb-cable.com](https://www.vb-cable.com)) is VB-Audio's work and isn't covered by Headroom's licence. It's donationware, and all participations are welcome. Companies need [their own licences](https://vb-audio.com/Services/licensing.htm) for it.
 

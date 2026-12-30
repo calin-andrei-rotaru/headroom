@@ -32,6 +32,7 @@ namespace Headroom
         public int Light, Corner = 3;     // on-screen mic light: 0 off, 1 while muted, 2 always; see MicLight.Set
         public int LowBattery = 15;       // percent, 0 = no warning
         public readonly List<Preset> Presets = new List<Preset>();
+        public string Picture;       // colour of the headset photo, or a file of your own; see Pictures.Pick
         public string Active;        // last preset applied from this app
         public double[] Current;     // last curve sent from this app; null = never sent
         public readonly string Folder;
@@ -115,6 +116,7 @@ namespace Headroom
             if (ToTray) s.AppendLine("totray");
             if (EqAllowed) s.AppendLine("eqallowed");
             if (EqOff) s.AppendLine("eqoff");
+            if (Picture != null) s.AppendLine("picture|" + Picture);
             if (Output != null) s.AppendLine("output|" + Output);
             if (Microphone != null) s.AppendLine("microphone|" + Microphone);
             s.AppendLine("mic|" + Mic.Save());
@@ -149,6 +151,7 @@ namespace Headroom
                 else if (f[0] == "totray") ToTray = true;
                 else if (f[0] == "eqallowed") EqAllowed = true;
                 else if (f[0] == "eqoff") EqOff = true;
+                else if (f[0] == "picture" && f.Length == 2) Picture = f[1];
                 else if (f[0] == "output" && f.Length == 2) Output = f[1];
                 else if (f[0] == "microphone" && f.Length == 2) Microphone = f[1];
                 else if (f[0] == "keys") { for (int i = 0; i < Keys.Length && i + 1 < f.Length; i++) int.TryParse(f[i + 1], out Keys[i]); }

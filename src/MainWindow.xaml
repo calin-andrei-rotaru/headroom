@@ -251,8 +251,13 @@
                   <Ellipse Stroke="{DynamicResource Raised}" StrokeThickness="6"/>
                   <Path x:Name="Ring" Stroke="{DynamicResource Accent}" StrokeThickness="6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                 </Grid>
+                <Button x:Name="Picture" Width="200" Height="200" Padding="0" Background="Transparent" ToolTip="Change the picture" AutomationProperties.Name="Change the headset picture"><Grid>
+                <Grid x:Name="Photo" Width="200" Height="200" Visibility="Collapsed">
+                  <Ellipse Fill="{DynamicResource Raised}"/>
+                  <Image x:Name="PhotoImage" Width="176" Height="176" RenderOptions.BitmapScalingMode="HighQuality"/>
+                </Grid>
                 <!-- A plain headset, drawn for Headroom -->
-                <Canvas Width="200" Height="200" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Canvas x:Name="Drawn" Width="200" Height="200">
                   <Path Data="M 44,112 C 34,14 166,14 156,112" Stroke="{DynamicResource Track}" StrokeThickness="11" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                   <Path Data="M 60,82 C 68,44 132,44 140,82" Stroke="{DynamicResource Raised}" StrokeThickness="11" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                   <Path Data="M 44,96 L 40,120 M 156,96 L 160,120" Stroke="{DynamicResource Accent}" StrokeThickness="6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
@@ -265,6 +270,7 @@
                   <Rectangle Canvas.Left="32" Canvas.Top="123" Width="4" Height="30" RadiusX="2" RadiusY="2" Fill="{DynamicResource Accent}"/>
                   <Rectangle Canvas.Left="164" Canvas.Top="123" Width="4" Height="30" RadiusX="2" RadiusY="2" Fill="{DynamicResource Accent}"/>
                 </Canvas>
+                </Grid></Button>
               </Grid>
               <StackPanel Grid.Column="2" VerticalAlignment="Center">
                 <StackPanel x:Name="VolumePanel" Margin="0,0,0,18">

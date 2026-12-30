@@ -8,7 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("0.16.0.0")] // shown in the pictures
+[assembly: System.Reflection.AssemblyVersion("0.17.0.0")] // shown in the pictures
 namespace Headroom
 {
     // Answers like the real dongle.
@@ -103,7 +103,7 @@ namespace Headroom
             if (a.Length > 0 && a[0] == "engine") { if (a.Length > 1) micOnly = true; return EngineTest(); }
             string dir = Path.Combine(Path.GetTempPath(), "headroom-test-" + Guid.NewGuid().ToString("N"));
             if (a.Length > 1 && a[0] == "shots") { Shots(a[1], dir); Console.WriteLine(passed + " passed, " + failed + " failed"); return failed; }
-            try { Packets(); Device(); Models(); Devices(); Equaliser(); Surround(); Presets(dir); Mute(dir); StartUp(dir); Safety(dir); Games(dir); if (a.Length > 0) Shots(a[0], dir); }
+            try { Packets(); Device(); Models(); Devices(); Equaliser(); Surround(); Presets(dir); Mute(dir); StartUp(dir); Safety(dir); Photos(dir); Games(dir); if (a.Length > 0) Shots(a[0], dir); }
             finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;
@@ -268,6 +268,20 @@ namespace Headroom
             var bridge = new ClockBridge(1, 720); var one = new float[1]; var block = new float[480]; double owed = 0;
             for (int i = 0; i < 30000; i++) { owed += 480 * 1.001; while (owed >= 1) { owed--; bridge.Write(one); } bridge.Read(block, 480); }
             Is(0, bridge.Dropouts, "clock differences are absorbed");
+        }
+
+        static void Photos(string dir)
+        {
+            string old = Pictures.Folder, box = Path.Combine(dir, "photos"), colours = Path.Combine(box, @"Assets\Devices\Cloud3SWireless"); Directory.CreateDirectory(colours); Pictures.Folder = box;
+            Is(null, Pictures.Pick("Cloud III S", null), "no photo: the drawing");
+            string red = Path.Combine(colours, "Cloud3SWirelessRed.png"), white = Path.Combine(colours, "Cloud3SWirelessWhite.png"), own = Path.Combine(box, "own.png");
+            var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(BitmapSource.Create(4, 4, 96, 96, PixelFormats.Bgra32, null, new byte[64], 16))); using (var o = File.Create(red)) png.Save(o);
+            File.Copy(red, white); File.Copy(red, own);
+            Is(2, Pictures.Of("Cloud III S").Count, "only colours that exist are offered"); Is(red, Pictures.Pick("Cloud III S", null), "a photo by itself"); Is(white, Pictures.Pick("Cloud III S", "White"), "your colour");
+            Is(red, Pictures.Pick("Cloud III S", "Pink"), "a colour this headset lacks"); Is(own, Pictures.Pick("Cloud III S", own), "your own picture"); Is(red, Pictures.Pick("Cloud III S", own + "x"), "your own picture is gone");
+            Is(null, Pictures.Pick("Cloud III S", Pictures.Drawing), "the drawing by choice"); Is(null, Pictures.Pick(null, "White"), "no headset"); Is(null, Pictures.Pick("Cloud Alpha 2 Wireless", null), "a model without a photo");
+            Is(true, Pictures.Load(red) != null, "a photo opens"); File.WriteAllText(own, "x"); Is(null, Pictures.Load(own), "a file that isn't a picture"); File.Delete(own); Is(false, File.Exists(own), "it isn't left open");
+            var s = new Settings(box) { Picture = own }; s.Save(); Is(own, new Settings(box).Picture, "the picture is kept"); Pictures.Folder = old;
         }
 
         static void Presets(string dir)
@@ -999,6 +1013,7 @@ Pipe.SmallCable = a[k].EndsWith("small"); a[k] = a[k].Replace("small", ""); Pipe
         static void Shot(string folder, string name, string dir, bool dark, bool plugged, double width, string page)
         {
             var settings = new Settings(Path.Combine(dir, name)); settings.Games.Add(new Game { Exe = "example-game", Sound = "Footsteps" }); settings.OwnSurround = name == "demo-Room"; if (name == "demo-Settings" || name.EndsWith("Mute")) { settings.SyncMute = true; settings.Light = 1; } if (name == "demo-Room" || name == "demo-Mic") { settings.Mic.Noise = 2; settings.Mic.Rumble = true; }
+            if (!name.StartsWith("real")) settings.Presets.RemoveAll(delegate(Preset p) { return !p.BuiltIn; }); // your own sounds stay out of public pictures
             if (plugged && !name.StartsWith("real")) { settings.Active = "Cloud III S Full"; settings.Current = settings.Find(settings.Active).Gains; }
             if (name.StartsWith("ask")) { settings.Current = null; settings.Active = null; settings.EqAllowed = false; }
             var f = new FakeHeadset();

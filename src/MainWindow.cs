@@ -68,6 +68,7 @@ namespace Headroom
             Get<Button>("Remove").Click += delegate { Remove(); };
             Get<Button>("NoticeButton2").Click += delegate { NoticeAction2(); };
             settings.UseDevices();
+            Get<Button>("Picture").Click += delegate { ChoosePicture(); };
             Get<Button>("Compare").Click += delegate { Compare(!comparing); };
             Get<Button>("Share").Click += delegate
             {
@@ -210,7 +211,7 @@ namespace Headroom
             Get<Button>("PickMic").Content = settings.Microphone == null ? "Automatic" : mic != null && mic.Picked ? Cut(mic.Short) : "Not plugged in";
             Get<TextBlock>("Battery").Text = s.Battery == null ? "–" : s.Battery + "%";
             Get<TextBlock>("Charging").Text = s.Charging == 1 ? "Charging" : s.Charging == 2 ? "Fully charged" : s.Battery == null ? "Battery" : s.Battery <= 15 ? "Charge soon" : "Battery";
-            DrawRing(s.Battery ?? 0);
+            DrawRing(s.Battery ?? 0); ShowPicture();
             Get<StackPanel>("HeadBattery").Visibility = Seen(page != "Home" && s.Battery != null);
             if (s.Battery != null) { Get<TextBlock>("HeadText").Text = s.Battery + "%"; ((ScaleTransform)Get<Border>("HeadLevel").RenderTransform).ScaleX = Math.Min(100, s.Battery.Value) / 100.0; }
             Get<TextBlock>("Life").Text = s.Battery == null ? ""
@@ -440,6 +441,31 @@ namespace Headroom
             catch (System.Runtime.InteropServices.COMException) { Launch("ms-settings:sound"); }
             ReadAudio();
         }
+
+        string shown = "";
+        void ShowPicture()
+        {
+            string name = model == null ? null : model.Name, now = name + "|" + settings.Picture;
+            if (now == shown) return;
+            shown = now; var photo = Pictures.Load(Pictures.Pick(name, settings.Picture));
+            Get<Image>("PhotoImage").Source = photo; Get<Grid>("Photo").Visibility = Seen(photo != null); Get<Canvas>("Drawn").Visibility = Seen(photo == null);
+        }
+
+        void ChoosePicture()
+        {
+            var m = new ContextMenu(); string name = model == null ? null : model.Name;
+            foreach (var p in Pictures.Of(name)) { string colour = p.Key; Item(m, colour == "" ? "Photo" : colour == "Gray" ? "Grey" : colour, delegate { SetPicture(colour); }); }
+            Item(m, "Drawing", delegate { SetPicture(Pictures.Drawing); });
+            Item(m, "Choose your own picture…", delegate
+            {
+                var d = new OpenFileDialog { Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff" };
+                if (d.ShowDialog(Window) != true) return;
+                if (Pictures.Load(d.FileName) == null) { error = "Headroom can't open that picture. Try a PNG or JPG."; Render(); } else SetPicture(d.FileName);
+            });
+            Open(m, Get<Button>("Picture"));
+        }
+
+        void SetPicture(string choice) { error = null; settings.Picture = choice; SaveSettings(); Render(); }
 
         void DrawRing(int percent)
         {
