@@ -8,7 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("0.15.0.0")] // shown in the pictures
+[assembly: System.Reflection.AssemblyVersion("0.16.0.0")] // shown in the pictures
 namespace Headroom
 {
     // Answers like the real dongle.
@@ -985,29 +985,48 @@ Pipe.SmallCable = a[k].EndsWith("small"); a[k] = a[k].Replace("small", ""); Pipe
         {
             Directory.CreateDirectory(folder); Summon.Name += ".Test";
             var app = new Application(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            foreach (string page in new[] { "Home", "Sound", "Surround", "Mic", "Apps", "Settings" }) Shot(folder, "real-" + page, dir, true, true, 960, page);
-            Shot(folder, "light-Home", dir, false, true, 960, "Home");
-            Shot(folder, "demo-Settings", dir, true, true, 960, "Settings"); Shot(folder, "demo-Mute", dir, true, true, 960, "Settings"); Shot(folder, "light-Mute", dir, false, true, 960, "Settings");
-            Shot(folder, "demo-Room", dir, true, true, 960, "Surround");
-            foreach (string page in new[] { "Home", "Sound", "Mic" }) Shot(folder, "demo-" + page, dir, true, true, 960, page);
-            Shot(folder, "light-Sound", dir, false, true, 960, "Sound");
-            Shot(folder, "ask-Home", dir, true, true, 960, "Home"); Shot(folder, "none-Home", dir, true, false, 960, "Home");
-            foreach (string page in new[] { "Home", "Settings" }) Shot(folder, "other-" + page, dir, false, true, 960, page);
-            Shot(folder, "narrow-Sound", dir, true, false, 800, "Sound");
+            foreach (string page in new[] { "Home", "Sound", "Surround", "Mic", "Apps", "Settings" }) Shot(folder, "real-" + page, dir, true, true, 1040, page);
+            Shot(folder, "light-Home", dir, false, true, 1040, "Home");
+            Shot(folder, "demo-Settings", dir, true, true, 1040, "Settings"); Shot(folder, "demo-Mute", dir, true, true, 1040, "Settings"); Shot(folder, "light-Mute", dir, false, true, 1040, "Settings");
+            Shot(folder, "demo-Room", dir, true, true, 1040, "Surround");
+            foreach (string page in new[] { "Home", "Sound", "Mic" }) Shot(folder, "demo-" + page, dir, true, true, 1040, page);
+            Shot(folder, "light-Sound", dir, false, true, 1040, "Sound");
+            Shot(folder, "ask-Home", dir, true, true, 1040, "Home"); Shot(folder, "none-Home", dir, true, false, 1040, "Home");
+            foreach (string page in new[] { "Home", "Settings" }) Shot(folder, "other-" + page, dir, false, true, 1040, page);
+            Shot(folder, "narrow-Sound", dir, true, true, 800, "Sound"); Shot(folder, "narrow-Home", dir, true, true, 800, "Home"); Shot(folder, "demo-Surround", dir, true, true, 1040, "Surround"); Shot(folder, "demo-Apps", dir, true, true, 1040, "Apps");
         }
 
         static void Shot(string folder, string name, string dir, bool dark, bool plugged, double width, string page)
         {
             var settings = new Settings(Path.Combine(dir, name)); settings.Games.Add(new Game { Exe = "example-game", Sound = "Footsteps" }); settings.OwnSurround = name == "demo-Room"; if (name == "demo-Settings" || name.EndsWith("Mute")) { settings.SyncMute = true; settings.Light = 1; } if (name == "demo-Room" || name == "demo-Mic") { settings.Mic.Noise = 2; settings.Mic.Rumble = true; }
-            if (plugged && !name.StartsWith("real")) { settings.Active = settings.Presets[settings.Presets.Count - 1].Name; settings.Current = settings.Presets[settings.Presets.Count - 1].Gains; }
+            if (plugged && !name.StartsWith("real")) { settings.Active = "Cloud III S Full"; settings.Current = settings.Find(settings.Active).Gains; }
             if (name.StartsWith("ask")) { settings.Current = null; settings.Active = null; settings.EqAllowed = false; }
             var f = new FakeHeadset();
             bool real = name.StartsWith("real"); // your actual headset and Windows audio, read only
             var other = new FakeModel(Headroom.Model.From("vid_03f0&pid_098d"), 4, "21 BB 03 00", "21 BB 03 02", "21 BB 0B 00", "21 BB 0B 62", "21 BB 0C 00", "21 BB 0C 00", "21 BB 0A 00", "21 BB 0A 00", "21 BB 05 00", "21 BB 05 01", "21 BB 09 00", "21 BB 09 01", "21 BB 07 00", "21 BB 07 1E");
             var h = new Headset(real ? (Func<ITransport>)HidTransport.Find : delegate { return !plugged ? null : name.StartsWith("other") ? other : (ITransport)f; });
             var main = new MainWindow(h, settings, real, dark); var w = main.Window; main.Show(page);
-            w.Width = width; w.Height = page == "Surround" ? 960 : page == "Settings" ? 1900 : 700; w.Left = -4000; w.WindowStartupLocation = WindowStartupLocation.Manual; w.ShowActivated = false; w.ShowInTaskbar = false;
+            w.Width = width; w.Height = page == "Surround" ? 1000 : page == "Settings" ? 1900 : 740; w.Left = -4000; w.WindowStartupLocation = WindowStartupLocation.Manual; w.ShowActivated = false; w.ShowInTaskbar = false;
             w.Show();
+            if (!real && plugged && !name.StartsWith("other"))
+            {
+                // The test headset has no Windows audio device, so the pictures get a volume and the usual surround formats.
+                ((System.Windows.Controls.StackPanel)w.FindName("VolumePanel")).Visibility = Visibility.Visible; ((System.Windows.Controls.Slider)w.FindName("Volume")).Value = 54; ((System.Windows.Controls.TextBlock)w.FindName("VolumeText")).Text = "54%";
+                main.ShowFormats(new List<SpatialFormat>(Spatial.All), settings.OwnSurround ? "" : Spatial.Dts, settings.OwnSurround);
+            }
+            if (page == "Sound") { w.UpdateLayout(); var line = ((System.Windows.Shapes.Path)w.FindName("CurveLine")).Data; Is(true, line != null && line.Bounds.Width > 300, "the curve spans the equaliser"); }
+            if (name == "narrow-Home")
+            {
+                var mute = (System.Windows.Controls.Button)w.FindName("Mute"); Is(true, Until(delegate { w.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); return mute.IsEnabled; }), "mute is ready"); mute.Content = "Mic muted. Unmute"; w.UpdateLayout();
+                var text = new FormattedText((string)mute.Content, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 14, Brushes.Black);
+                Is(true, text.Width + 24 <= mute.ActualWidth, "the mute button fits its text in the smallest window");
+            }
+            if (name == "demo-Sound")
+            {
+                var device = (System.Windows.Controls.RadioButton)w.FindName("NavDevice"); var tabs = (UIElement)w.FindName("Tabs");
+                main.Show("Settings"); Is(true, device.IsChecked == false && tabs.Visibility != Visibility.Visible, "settings has no headset tabs");
+                device.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Is(true, device.IsChecked == true && ((UIElement)w.FindName("Sound")).Visibility == Visibility.Visible && tabs.Visibility == Visibility.Visible, "Headset goes back to the tab you were on");
+            }
             if (name.StartsWith("ask"))
             {
                 for (int i = 0; i < 40; i++) { w.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); Thread.Sleep(15); }
@@ -1026,12 +1045,12 @@ Pipe.SmallCable = a[k].EndsWith("small"); a[k] = a[k].Replace("small", ""); Pipe
             while (DateTime.Now < end) { w.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); Thread.Sleep(15); }
             if (name.EndsWith("Mute")) { ((System.Windows.Controls.ScrollViewer)w.FindName("Scroll")).ScrollToEnd(); w.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); }
             var root = (FrameworkElement)w.Content;
-            var bmp = new RenderTargetBitmap((int)root.ActualWidth + 40, (int)root.ActualHeight + 40, 96, 96, PixelFormats.Pbgra32);
+            var bmp = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32);
             var v = new DrawingVisual();
             using (var c = v.RenderOpen())
             {
                 c.DrawRectangle(w.Background, null, new Rect(0, 0, bmp.Width, bmp.Height));
-                c.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.None, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new Rect(root.Margin.Left, root.Margin.Top, root.ActualWidth, root.ActualHeight) }, null, new Rect(20, 20, root.ActualWidth, root.ActualHeight));
+                c.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.None, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new Rect(0, 0, root.ActualWidth, root.ActualHeight) }, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
             }
             bmp.Render(v);
             var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bmp));

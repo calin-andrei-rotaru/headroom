@@ -12,7 +12,7 @@ namespace Headroom
     {
         public const string Off = "off";
         public static readonly string Dts = Clean(SpatialAudioFormatSubtype.DTSHeadphoneX);
-        static readonly SpatialFormat[] all =
+        public static readonly SpatialFormat[] All =
         {
             new SpatialFormat { Id = Off, Name = "Off", Note = "Plain stereo. Best for music." },
             new SpatialFormat { Id = Dts, Name = "DTS Headphone:X", Note = "Room, headset model and more are in the DTS app.", App = "DTSInc.DTSSoundUnbound_t5j2fzbtdg37r!App" },
@@ -31,11 +31,11 @@ namespace Headroom
             var c = Config(endpointId);
             var found = new List<SpatialFormat>();
             if (c.IsSpatialAudioSupported)
-                foreach (var f in all) if (f.Id == Off || c.IsSpatialAudioFormatSupported(new Guid(f.Id).ToString("B").ToUpperInvariant())) found.Add(f);
+                foreach (var f in All) if (f.Id == Off || c.IsSpatialAudioFormatSupported(new Guid(f.Id).ToString("B").ToUpperInvariant())) found.Add(f);
             return found;
         }
 
-        public static SpatialFormat Find(string id) { return Array.Find(all, delegate(SpatialFormat f) { return f.Id == id; }); }
+        public static SpatialFormat Find(string id) { return Array.Find(All, delegate(SpatialFormat f) { return f.Id == id; }); }
 
         // Off, or the format's id (which may be one this app doesn't list).
         public static string Read(string endpointId) { return Clean(Config(endpointId).DefaultSpatialAudioFormat); }
