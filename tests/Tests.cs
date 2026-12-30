@@ -1013,6 +1013,7 @@ Pipe.SmallCable = a[k].EndsWith("small"); a[k] = a[k].Replace("small", ""); Pipe
         static void Shot(string folder, string name, string dir, bool dark, bool plugged, double width, string page)
         {
             var settings = new Settings(Path.Combine(dir, name)); settings.Games.Add(new Game { Exe = "example-game", Sound = "Footsteps" }); settings.OwnSurround = name == "demo-Room"; if (name == "demo-Settings" || name.EndsWith("Mute")) { settings.SyncMute = true; settings.Light = 1; } if (name == "demo-Room" || name == "demo-Mic") { settings.Mic.Noise = 2; settings.Mic.Rumble = true; }
+            if (!name.StartsWith("real")) settings.Presets.RemoveAll(delegate(Preset p) { return !p.BuiltIn; }); // your own sounds stay out of public pictures
             if (plugged && !name.StartsWith("real")) { settings.Active = "Cloud III S Full"; settings.Current = settings.Find(settings.Active).Gains; }
             if (name.StartsWith("ask")) { settings.Current = null; settings.Active = null; settings.EqAllowed = false; }
             var f = new FakeHeadset();
