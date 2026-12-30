@@ -6,7 +6,7 @@ using System.Windows;
 
 [assembly: System.Reflection.AssemblyTitle("Headroom")]
 [assembly: System.Reflection.AssemblyProduct("Headroom")]
-[assembly: System.Reflection.AssemblyVersion("0.15.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.16.0.0")]
 
 namespace Headroom
 {

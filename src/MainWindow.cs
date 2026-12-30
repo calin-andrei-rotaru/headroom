@@ -28,7 +28,7 @@ namespace Headroom
         readonly bool live; // false in tests: leaves Windows audio settings alone
         Endpoint speaker, mic; Model model; bool present, removed; Action afterAsking;
         bool updating, fresh, comparing, busy, offerHelper, virtualDevice, cable;
-        string error, page = "Home"; Version newer; bool telling;
+        string error, page = "Home", tab = "Home"; Version newer; bool telling;
 
         static readonly string[] pages = { "Home", "Sound", "Surround", "Mic", "Apps", "Settings" };
 
@@ -41,6 +41,7 @@ namespace Headroom
             Theme(dark ?? WindowsIsDark());
             BuildBands(); BuildChips(); BuildAutoOff(); BuildRoom(); BuildKeys();
             foreach (string p in pages) { string name = p; Get<RadioButton>("Nav" + p).Checked += delegate { Show(name); }; }
+            Get<RadioButton>("NavDevice").Click += delegate { Show(tab); };
 
             foreach (string b in new[] { "Mute", "MicMute" })
                 Get<Button>(b).Click += delegate { ToggleMute(); };
@@ -74,7 +75,7 @@ namespace Headroom
                 var p = settings.Active == null ? null : settings.Find(settings.Active); if (p != null && !p.BuiltIn) Item(m, "Delete “" + p.Name + "”", DeletePreset);
                 Open(m, Get<Button>("Share"));
             };
-            var version = typeof(MainWindow).Assembly.GetName().Version; Get<TextBlock>("Version").Text = "Headroom " + version.Major + "." + version.Minor;
+            var version = typeof(MainWindow).Assembly.GetName().Version; Get<TextBlock>("Version").Text = "v" + version.Major + "." + version.Minor;
             Get<Button>("Circle").Click += delegate { if (busy) busy = false; else PlaySpeakers(new[] { 0, 2, 1, 7, 5, 4, 6, 0 }); };
             Get<Button>("MicTest").Click += delegate { TestMic(); };
             OnToggle("Rumble", delegate(bool on) { settings.Mic.Rumble = on; SaveClean(); });
@@ -133,6 +134,11 @@ namespace Headroom
             page = name;
             foreach (string p in pages) Get<StackPanel>(p).Visibility = p == name ? Visibility.Visible : Visibility.Collapsed;
             Get<RadioButton>("Nav" + name).IsChecked = true;
+            bool device = name != "Apps" && name != "Settings"; if (device) tab = name;
+            Get<RadioButton>("NavDevice").IsChecked = device;
+            Get<Border>("Tabs").Visibility = Get<TextBlock>("Title").Visibility = Get<TextBlock>("Status").Visibility = Seen(device);
+            Get<TextBlock>("PageTitle").Visibility = Seen(!device); Get<TextBlock>("PageTitle").Text = name == "Apps" ? "Apps and games" : "Settings";
+            Get<StackPanel>("HeadBattery").Visibility = Seen(name != "Home" && headset.State.Battery != null); // Home shows it large
             Get<ScrollViewer>("Scroll").ScrollToTop();
             if (SystemParameters.ClientAreaAnimation)
                 Get<StackPanel>(name).BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(150)));
@@ -195,7 +201,7 @@ namespace Headroom
             Get<TextBlock>("Title").Text = model != null ? model.Name : speaker != null ? speaker.Short : "Headroom";
             Get<TextBlock>("Status").Text = on ? (model.Wired ? "Connected by cable" : "Connected through the dongle") : s.Dongle ? "Headset is off or out of range"
                 : present ? "Connected" : speaker != null ? "Connected over Bluetooth" : "Not connected";
-            Get<Grid>("RingBox").Visibility = Get<TextBlock>("Life").Visibility = Seen(model != null ? !model.Wired : !present);
+            Get<Grid>("RingBox").Visibility = Get<StackPanel>("BatteryBox").Visibility = Seen(model != null ? !model.Wired : !present);
             foreach (string b in new[] { "Mute", "MicMute" }) Get<Button>(b).Visibility = Seen(model == null ? mic != null || !present : model.Can(Topic.Mute) || mic != null);
             Get<CheckBox>("Sidetone").Visibility = Seen(Offers(Topic.Sidetone)); Get<CheckBox>("Prompts").Visibility = Seen(Offers(Topic.Prompts)); Get<StackPanel>("AutoOffPanel").Visibility = Seen(Offers(Topic.AutoOff));
             Get<Border>("DeviceCard").Visibility = Seen(Offers(Topic.Prompts) || Offers(Topic.AutoOff));
@@ -205,6 +211,8 @@ namespace Headroom
             Get<TextBlock>("Battery").Text = s.Battery == null ? "–" : s.Battery + "%";
             Get<TextBlock>("Charging").Text = s.Charging == 1 ? "Charging" : s.Charging == 2 ? "Fully charged" : s.Battery == null ? "Battery" : s.Battery <= 15 ? "Charge soon" : "Battery";
             DrawRing(s.Battery ?? 0);
+            Get<StackPanel>("HeadBattery").Visibility = Seen(page != "Home" && s.Battery != null);
+            if (s.Battery != null) { Get<TextBlock>("HeadText").Text = s.Battery + "%"; ((ScaleTransform)Get<Border>("HeadLevel").RenderTransform).ScaleX = Math.Min(100, s.Battery.Value) / 100.0; }
             Get<TextBlock>("Life").Text = s.Battery == null ? ""
                 : model.Hours == 0 ? "" : "About " + Math.Round(model.Hours * s.Battery.Value / 100) + " hours left";
             foreach (string name in new[] { "Mute", "MicMute" }) RenderMute(Get<Button>(name), s);
@@ -277,7 +285,7 @@ namespace Headroom
         {
             bool? muted = Muted(s);
             b.IsEnabled = muted != null;
-            b.Content = muted == true ? "Microphone is muted. Unmute" : "Mute microphone";
+            b.Content = muted == true ? "Mic muted. Unmute" : "Mute microphone";
             b.SetResourceReference(Control.BackgroundProperty, muted == true ? "Accent" : "Raised");
             b.SetResourceReference(Control.ForegroundProperty, muted == true ? "OnAccent" : "Ink");
         }
@@ -437,13 +445,32 @@ namespace Headroom
         {
             var ring = Get<System.Windows.Shapes.Path>("Ring");
             if (percent <= 0) { ring.Data = null; return; }
-            double a = Math.Min(percent, 99.9) / 100 * 2 * Math.PI, r = 73;
-            var f = new PathFigure { StartPoint = new Point(78, 5) };
-            f.Segments.Add(new ArcSegment(new Point(78 + r * Math.Sin(a), 78 - r * Math.Cos(a)), new Size(r, r), 0, a > Math.PI, SweepDirection.Clockwise, true));
+            double a = Math.Min(percent, 99.9) / 100 * 2 * Math.PI, r = 115;
+            var f = new PathFigure { StartPoint = new Point(118, 3) };
+            f.Segments.Add(new ArcSegment(new Point(118 + r * Math.Sin(a), 118 - r * Math.Cos(a)), new Size(r, r), 0, a > Math.PI, SweepDirection.Clockwise, true));
             ring.Data = new PathGeometry(new[] { f });
         }
 
         // ---- Equaliser ----------------------------------------------------
+
+        const double BandHeight = 220, BandEnd = 9; // half a slider's knob, which can't go past the end
+
+        // A smooth line through the ten knobs, filled down to zero.
+        void DrawCurve()
+        {
+            double w = Get<Canvas>("CurveBox").ActualWidth, zero = BandHeight / 2; if (w <= 0) return;
+            var p = new Point[12];
+            for (int i = 0; i < 10; i++) p[i + 1] = new Point((i + 0.5) * w / 10, zero - bands[i].Value / Protocol.MaxGain * (zero - BandEnd));
+            p[0] = new Point(0, p[1].Y); p[11] = new Point(w, p[10].Y);
+            foreach (bool fill in new[] { true, false })
+            {
+                var f = new PathFigure { StartPoint = fill ? new Point(0, zero) : p[0], IsClosed = fill, IsFilled = fill };
+                if (fill) f.Segments.Add(new LineSegment(p[0], false));
+                for (int i = 1; i < 12; i++) { double half = (p[i].X - p[i - 1].X) / 2; f.Segments.Add(new BezierSegment(new Point(p[i - 1].X + half, p[i - 1].Y), new Point(p[i].X - half, p[i].Y), p[i], true)); }
+                if (fill) f.Segments.Add(new LineSegment(new Point(w, zero), false));
+                Get<System.Windows.Shapes.Path>(fill ? "CurveFill" : "CurveLine").Data = new PathGeometry(new[] { f });
+            }
+        }
 
         void BuildBands()
         {
@@ -453,14 +480,14 @@ namespace Headroom
                 int n = i;
                 var g = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, FontSize = 12 };
                 g.SetResourceReference(TextBlock.ForegroundProperty, "Soft");
-                var s = new Slider { Orientation = Orientation.Vertical, Minimum = -Protocol.MaxGain, Maximum = Protocol.MaxGain, Height = 180,
+                var s = new Slider { Orientation = Orientation.Vertical, Minimum = -Protocol.MaxGain, Maximum = Protocol.MaxGain, Height = BandHeight,
                     SmallChange = 0.5, LargeChange = 1, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 4) };
                 AutomationProperties.SetName(s, Protocol.BandNames[i] + " hertz");
                 s.ValueChanged += delegate
                 {
                     gains[n].Text = s.Value.ToString("+0.0;-0.0;0", CultureInfo.CurrentCulture);
                     if (updating) return;
-                    settings.Active = null; SelectChip();
+                    DrawCurve(); settings.Active = null; SelectChip();
                     eqTimer.Stop(); eqTimer.Start();
                 };
                 s.MouseDoubleClick += delegate { s.Value = 0; };
@@ -470,13 +497,14 @@ namespace Headroom
                 bands[i] = s; gains[i] = g; g.Text = "0";
             }
             ShowGains(settings.Current ?? new double[10]);
+            Get<Canvas>("CurveBox").SizeChanged += delegate { DrawCurve(); };
         }
 
         void ShowGains(double[] g)
         {
             bool was = updating; updating = true;
             for (int i = 0; i < 10; i++) bands[i].Value = g[i];
-            updating = was;
+            updating = was; DrawCurve();
         }
 
         double[] Gains() { return Array.ConvertAll(bands, delegate(Slider s) { return Math.Round(s.Value, 2); }); }
@@ -490,7 +518,7 @@ namespace Headroom
                 foreach (var preset in settings.Presets)
                 {
                     var p = preset;
-                    var c = Chip(p.Name, where); c.Tag = p.Name;
+                    var c = Chip(p.Name, where); c.Tag = p.Name; if (where == "Chips") c.HorizontalContentAlignment = HorizontalAlignment.Left;
                     c.Click += delegate { SelectChip(); WithEq(delegate { Apply(p); }); };
                     panel.Children.Add(c);
                 }
@@ -588,7 +616,7 @@ namespace Headroom
             cmp.Content = comparing ? "Playing flat. Go back" : "Compare with flat";
             var p = settings.Active == null ? null : settings.Find(settings.Active);
             bool custom = settings.Active == null && (settings.Current != null || eqTimer.IsEnabled);
-            Get<StackPanel>("SaveRow").Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+            Get<WrapPanel>("SaveRow").Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
             Get<Button>("Share").Content = p != null && !p.BuiltIn ? "Share or delete…" : "Share…";
         }
 
@@ -716,6 +744,11 @@ namespace Headroom
             var formats = new List<SpatialFormat>(); string now = null;
             try { if (speaker != null) { formats = Spatial.Available(speaker.Id); now = Spatial.Read(speaker.Id); } }
             catch (Exception) { formats.Clear(); } // the device went away while we were asking
+            ShowFormats(formats, now, own);
+        }
+
+        public void ShowFormats(List<SpatialFormat> formats, string now, bool own)
+        {
             var list = Get<StackPanel>("Formats"); var quick = Get<WrapPanel>("QuickSurround"); var links = Get<WrapPanel>("FormatApps");
             list.Children.Clear(); quick.Children.Clear(); links.Children.Clear();
             foreach (var format in formats)
