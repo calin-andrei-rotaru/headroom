@@ -25,9 +25,8 @@ namespace Headroom
         readonly Stopwatch clock = Stopwatch.StartNew(); MicLight light; long ownMute = -10000; int beat; bool matched;
         Settings settings = new Settings(Settings.DefaultFolder);
         double[] gameCurve; Process guard; string title = "Headset";
-        IntPtr drawn; readonly System.Windows.Forms.Timer hold = new System.Windows.Forms.Timer { Interval = 30 }; bool holding, flat, wasOwn; int lastNoise = 2; string lastFormat; double[] onHeadset;
+        readonly BatteryIcon number = new BatteryIcon(); readonly System.Windows.Forms.Timer hold = new System.Windows.Forms.Timer { Interval = 30 }; bool holding, flat, wasOwn; int lastNoise = 2; string lastFormat; double[] onHeadset;
         bool warned, asked;
-        string shown;
 
         // Turns the helper on, now and at every sign-in, or off altogether.
         public static void SetEnabled(bool on)
@@ -74,7 +73,7 @@ namespace Headroom
             CreateHandle(); // hidden window that hears USB changes and shortcuts
             headset.Changed += delegate { BeginInvoke(new Action(Render)); };
             games = new GameWatch(Play, delegate { return Fresh(); });
-            poll.Interval = 5 * 60 * 1000;
+            poll.Interval = headset.State.PollSeconds * 1000;
             poll.Tick += delegate { if (headset.State.Dongle) headset.RefreshBattery(); };
             poll.Start();
             gameTimer.Interval = 10 * 1000;
@@ -284,40 +283,16 @@ namespace Headroom
             }
             int? b = s.Linked ? s.Battery : null;
             bool charging = s.Charging == 1, muted = s.MicMuted == true;
-            string tip = title + (b != null ? ": " + b + "%" + (charging ? ", charging" : "") + (muted ? ", mic muted" : "") : s.Dongle && !s.Linked ? ": not connected" : "");
+            string tip = title + (b != null ? ": " + b + "%" + (charging ? ", charging" : "") + (muted ? ", mic muted" : "") : s.Dongle && !s.Linked ? ": not connected" : s.Quiet ? ": waiting for battery" : "");
+            if (poll.Interval != s.PollSeconds * 1000) poll.Interval = s.PollSeconds * 1000;
             icon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip; // Windows allows no more
             if (s.MicMuted != null) { mute.Enabled = true; mute.Checked = muted; }
-            string label = b == null ? "–" : b >= 100 ? "F" : b.ToString();
-            string key = label + (b <= 15) + muted;
-            if (key != shown) { shown = key; Draw(label, b <= 15, muted); }
+            number.Show(icon, b, muted);
             int floor = settings.LowBattery;
             if (b > floor + 5 || charging) warned = false;
             if (floor > 0 && b <= floor && !charging && !warned) { warned = true; icon.ShowBalloonTip(5000, "Headset battery low", "Your " + title + " is at " + b + "%.", ToolTipIcon.None); }
         }
 
-        void Draw(string text, bool low, bool muted)
-        {
-            using (var bmp = new Bitmap(32, 32))
-            {
-                using (var g = Graphics.FromImage(bmp))
-                using (var font = new Font("Segoe UI", 20, FontStyle.Bold, GraphicsUnit.Pixel))
-                using (var fill = new SolidBrush(low ? Color.FromArgb(185, 28, 28) : Color.FromArgb(22, 22, 23)))
-                using (var bar = new SolidBrush(low ? Color.White : Color.FromArgb(220, 38, 38)))
-                {
-                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                    g.FillRectangle(fill, 0, 0, 32, 32);
-                    if (muted) g.FillRectangle(bar, 0, 27, 32, 5); // bar: mic muted
-                    var f = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                    g.DrawString(text, font, Brushes.White, new RectangleF(0, muted ? -3 : 0, 32, 32), f);
-                }
-                IntPtr old = drawn;
-                drawn = bmp.GetHicon();
-                icon.Icon = Icon.FromHandle(drawn);
-                if (old != IntPtr.Zero) DestroyIcon(old);
-            }
-        }
-
-        [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr w, int id, uint mods, uint key);
         [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
