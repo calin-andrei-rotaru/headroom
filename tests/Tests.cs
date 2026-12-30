@@ -8,7 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("0.17.0.0")] // shown in the pictures
+[assembly: System.Reflection.AssemblyVersion("0.17.1.0")] // shown in the pictures
 namespace Headroom
 {
     // Answers like the real dongle.
@@ -1052,6 +1052,9 @@ Pipe.SmallCable = a[k].EndsWith("small"); a[k] = a[k].Replace("small", ""); Pipe
                 Action settle = delegate { for (int i = 0; i < 20; i++) { w.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); Thread.Sleep(15); } };
                 w.WindowState = WindowState.Minimized; settle(); Is(false, main.Tucked, "minimising stays normal while the setting is off"); w.WindowState = WindowState.Normal; settle();
                 settings.ToTray = true; w.WindowState = WindowState.Minimized; settle(); Is(true, main.Tucked && !w.IsVisible, "minimising moves the window to the tray");
+                Is("78", main.TuckLabel, "the icon by the clock shows the battery"); f.Battery = 41; main.Polling.Interval = TimeSpan.FromMilliseconds(100); settle(); settle(); main.Polling.Interval = TimeSpan.FromMinutes(5); Is("41", main.TuckLabel, "and keeps it up to date");
+                f.Event(12, 0); settle(); Is("–", main.TuckLabel, "a headset that's off has no level"); f.Event(12, 1); settle(); settle(); f.Battery = 78; h.RefreshBattery(); settle(); Is("78", main.TuckLabel, "and it's back when the headset is");
+                using (var one = BatteryIcon.Picture("78", false, false)) one.Save(Path.Combine(folder, "tray.png"));
                 using (Summon.Listen(delegate { w.Dispatcher.BeginInvoke(new Action(main.Untuck)); })) { Is(true, Summon.Call(), "a second start finds the window"); settle(); }
                 Is(true, !main.Tucked && w.IsVisible && w.WindowState == WindowState.Normal, "and brings it back");
                 settings.Save(); Is(true, new Settings(settings.Folder).ToTray, "the tray setting is kept"); w.Left = -4000;

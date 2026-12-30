@@ -49,7 +49,8 @@ namespace Headroom
             OnToggle("Prompts", headset.SetPrompts);
             OnToggle("ToTray", delegate(bool on) { settings.ToTray = on; SaveSettings(); });
             Window.StateChanged += delegate { if (Window.WindowState == WindowState.Minimized && settings.ToTray) Tuck(); };
-            Window.Closed += delegate { if (tucked != null) tucked.Dispose(); };
+            Window.Closed += delegate { Polling.Stop(); if (tucked != null) tucked.Dispose(); };
+            Polling.Tick += delegate { if (headset.State.Dongle) headset.RefreshBattery(); }; Polling.Start(); // most headsets only tell when asked
             OnToggle("AutoSwitch", delegate(bool on) { settings.AutoSwitch = on; SaveSettings(); });
             OnToggle("AutoMic", delegate(bool on) { settings.AutoMic = on; SaveSettings(); });
             OnToggle("SyncMute", delegate(bool on) { settings.SyncMute = on; SaveSettings(); });
@@ -171,6 +172,8 @@ namespace Headroom
         // ---- By the clock --------------------------------------------------
 
         TuckIcon tucked;
+        public readonly DispatcherTimer Polling = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
+        public string TuckLabel { get { return tucked == null ? null : tucked.Label; } }
         public bool Tucked { get { return tucked != null; } }
 
         void Tuck()
@@ -178,7 +181,7 @@ namespace Headroom
             // The helper already has an icon that opens Headroom, so the window can close and free its memory.
             if (live && TrayIcon.Running && !settingUp && !busy) { Window.Close(); return; }
             if (tucked == null) tucked = new TuckIcon(Untuck, ToggleMute, delegate { Window.Close(); });
-            tucked.Show(TuckTip(), Muted(headset.State)); Window.Hide();
+            ShowTucked(); Window.Hide();
         }
 
         public void Untuck()
@@ -188,7 +191,9 @@ namespace Headroom
             Window.Activate();
         }
 
-        string TuckTip() { var s = headset.State; return (model != null ? model.Name : "Headroom") + (s.Battery == null ? "" : ", " + s.Battery + "%") + (Muted(s) == true ? ", mic muted" : ""); }
+        void ShowTucked() { var s = headset.State; tucked.Show(TuckTip(), s.Model != null && !s.Model.Wired, s.Battery, Muted(s)); }
+
+        string TuckTip() { var s = headset.State; return (model != null ? model.Name : "Headroom") + (s.Battery == null ? "" : ": " + s.Battery + "%" + (s.Charging == 1 ? ", charging" : "")) + (Muted(s) == true ? ", mic muted" : ""); }
 
         // ---- Status -------------------------------------------------------
 
@@ -235,7 +240,7 @@ namespace Headroom
             Get<CheckBox>("AutoMic").IsChecked = settings.AutoMic; Get<CheckBox>("SyncMute").IsChecked = settings.SyncMute; Get<CheckBox>("PressTwice").IsChecked = settings.PressTwice;
             Chosen("LowBattery", Array.IndexOf(levels, settings.LowBattery)); Chosen("Light", settings.Light); Chosen("Corner", settings.Corner); Get<StackPanel>("CornerPanel").Visibility = Seen(settings.Light > 0);
             Get<CheckBox>("AutoSwitch").IsChecked = settings.AutoSwitch; Get<CheckBox>("ToTray").IsChecked = settings.ToTray;
-            if (tucked != null) tucked.Show(TuckTip(), Muted(s));
+            if (tucked != null) ShowTucked();
             Get<Button>("GameHelper").Visibility = Get<TextBlock>("GameHint").Visibility = helper || settings.Games.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
             Get<TextBlock>("SoundHint").Text = present && !eqReady ? "This headset has no equaliser of its own, so your PC has to shape the sound. That needs the virtual audio device that comes with NGENUITY."
