@@ -73,7 +73,7 @@ namespace Headroom
             CreateHandle(); // hidden window that hears USB changes and shortcuts
             headset.Changed += delegate { BeginInvoke(new Action(Render)); };
             games = new GameWatch(Play, delegate { return Fresh(); });
-            poll.Interval = 5 * 60 * 1000;
+            poll.Interval = headset.State.PollSeconds * 1000;
             poll.Tick += delegate { if (headset.State.Dongle) headset.RefreshBattery(); };
             poll.Start();
             gameTimer.Interval = 10 * 1000;
@@ -283,7 +283,8 @@ namespace Headroom
             }
             int? b = s.Linked ? s.Battery : null;
             bool charging = s.Charging == 1, muted = s.MicMuted == true;
-            string tip = title + (b != null ? ": " + b + "%" + (charging ? ", charging" : "") + (muted ? ", mic muted" : "") : s.Dongle && !s.Linked ? ": not connected" : "");
+            string tip = title + (b != null ? ": " + b + "%" + (charging ? ", charging" : "") + (muted ? ", mic muted" : "") : s.Dongle && !s.Linked ? ": not connected" : s.Quiet ? ": waiting for battery" : "");
+            if (poll.Interval != s.PollSeconds * 1000) poll.Interval = s.PollSeconds * 1000;
             icon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip; // Windows allows no more
             if (s.MicMuted != null) { mute.Enabled = true; mute.Checked = muted; }
             number.Show(icon, b, muted);

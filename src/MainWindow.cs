@@ -172,7 +172,7 @@ namespace Headroom
         // ---- By the clock --------------------------------------------------
 
         TuckIcon tucked;
-        public readonly DispatcherTimer Polling = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
+        public readonly DispatcherTimer Polling = new DispatcherTimer { Interval = TimeSpan.FromSeconds(300) };
         public string TuckLabel { get { return tucked == null ? null : tucked.Label; } }
         public bool Tucked { get { return tucked != null; } }
 
@@ -193,19 +193,19 @@ namespace Headroom
 
         void ShowTucked() { var s = headset.State; tucked.Show(TuckTip(), s.Model != null && !s.Model.Wired, s.Battery, Muted(s)); }
 
-        string TuckTip() { var s = headset.State; return (model != null ? model.Name : "Headroom") + (s.Battery == null ? "" : ": " + s.Battery + "%" + (s.Charging == 1 ? ", charging" : "")) + (Muted(s) == true ? ", mic muted" : ""); }
+        string TuckTip() { var s = headset.State; return (model != null ? model.Name : "Headroom") + (s.Quiet ? ": waiting for battery" : s.Battery == null ? "" : ": " + s.Battery + "%" + (s.Charging == 1 ? ", charging" : "")) + (Muted(s) == true ? ", mic muted" : ""); }
 
         // ---- Status -------------------------------------------------------
 
         void Render()
         {
             updating = true;
-            var s = headset.State;
+            var s = headset.State; var wait = TimeSpan.FromSeconds(s.PollSeconds); if (Polling.Interval != wait) Polling.Interval = wait;
             bool on = s.Linked; model = s.Model;
             // Without a supported dongle, a cable or your own pick still gets everything Windows can do.
             present = on || !s.Dongle && speaker != null && (speaker.Picked || speaker.IsUsb);
             Get<TextBlock>("Title").Text = model != null ? model.Name : speaker != null ? speaker.Short : "Headroom";
-            Get<TextBlock>("Status").Text = on ? (model.Wired ? "Connected by cable" : "Connected through the dongle") : s.Dongle ? "Headset is off or out of range"
+            Get<TextBlock>("Status").Text = s.Quiet ? "Connected, but the headset isn't answering. Switch it off and on if this stays." : on ? (model.Wired ? "Connected by cable" : "Connected through the dongle") : s.Dongle ? "Headset is off or out of range"
                 : present ? "Connected" : speaker != null ? "Connected over Bluetooth" : "Not connected";
             Get<Grid>("RingBox").Visibility = Get<StackPanel>("BatteryBox").Visibility = Seen(model != null ? !model.Wired : !present);
             foreach (string b in new[] { "Mute", "MicMute" }) Get<Button>(b).Visibility = Seen(model == null ? mic != null || !present : model.Can(Topic.Mute) || mic != null);

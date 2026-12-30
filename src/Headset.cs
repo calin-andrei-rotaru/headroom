@@ -11,6 +11,9 @@ namespace Headroom
         public bool Dongle, Linked;
         public int? Battery, Charging, AutoOff, SideLevel;
         public bool? MicMuted, Sidetone, Prompts;
+        // The dongle says the headset is on, but the headset itself hasn't answered yet. Happens just after it's switched on.
+        public bool Quiet { get { return Linked && Battery == null && Model != null && !Model.Wired; } }
+        public int PollSeconds { get { return Quiet ? 10 : 300; } } // most headsets only tell their battery when asked
         public HeadsetState Copy() { return (HeadsetState)MemberwiseClone(); }
     }
 
@@ -46,7 +49,8 @@ namespace Headroom
             Post(delegate
             {
                 if (link == null || !State.Linked) { ReadAll(); return; }
-                ReadBattery(); Raise();
+                bool quiet = State.Quiet; ReadBattery();
+                if (quiet && State.Battery != null) ReadAll(); else Raise(); // it answers now, so ask the rest too
             });
         }
 
@@ -113,19 +117,22 @@ namespace Headroom
             }
             bool asks = link.Model.Ask(Topic.Link) != null; // some headsets only show they're on by answering
             if (asks && !(Ask(Topic.Link) && State.Linked)) { Clear(link != null); Raise(); return; }
-            ReadBattery();
+            bool got = ReadBattery();
             if (!State.Linked) { Clear(link != null); Raise(); return; }
+            if (!got) { Raise(); return; } // it wouldn't answer the rest either; RefreshBattery comes back for it
             try { foreach (Topic t in new[] { Topic.Mute, Topic.Sidetone, Topic.SideLevel, Topic.Prompts, Topic.AutoOff }) Ask(t); }
             catch (System.IO.IOException) { if (link == null || !link.Model.Wired) throw; Drop(link); return; } // that's how we notice a cable being unplugged
             Raise();
         }
 
-        void ReadBattery()
+        // Returns false if the headset stayed silent.
+        bool ReadBattery()
         {
-            if (link != null && link.Model.Wired) return;
-            bool got = Ask(Topic.Battery); Ask(Topic.Charging);
+            if (link != null && link.Model.Wired) return true;
+            bool got = Ask(Topic.Battery); if (got) Ask(Topic.Charging);
             var t = link;
             if (!got && t != null && t.Model.Ask(Topic.Link) == null) lock (gate) state.Linked = false;
+            return got;
         }
 
         // Returns true once the headset has answered. The answer itself lands in the state.

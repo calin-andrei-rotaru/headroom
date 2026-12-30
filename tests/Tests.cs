@@ -15,7 +15,7 @@ namespace Headroom
     sealed class FakeHeadset : ITransport
     {
         public readonly List<byte[]> Written = new List<byte[]>();
-        public bool On = true, Ignore, Closed;
+        public bool On = true, Ignore, Closed, Silent;
         public byte Battery = 78, Charging = 0, Mic = 0, Side = 1, SideLevel = 2, Prompts = 1; public int Off = 1200;
         readonly BlockingCollection<byte[]> outbox = new BlockingCollection<byte[]>();
 
@@ -30,6 +30,7 @@ namespace Headroom
                 if (op == 0x4A) Off = p[6] << 8 | p[7];
                 return;
             }
+            if (Silent && op != 0x02) return; // the dongle answers for itself, the headset doesn't
             var r = (byte[])p.Clone();
             if (op == 0x02) r[6] = (byte)(On ? 2 : 1);
             else if (!On) r[6] = 0xFF;
@@ -103,7 +104,7 @@ namespace Headroom
             if (a.Length > 0 && a[0] == "engine") { if (a.Length > 1) micOnly = true; return EngineTest(); }
             string dir = Path.Combine(Path.GetTempPath(), "headroom-test-" + Guid.NewGuid().ToString("N"));
             if (a.Length > 1 && a[0] == "shots") { Shots(a[1], dir); Console.WriteLine(passed + " passed, " + failed + " failed"); return failed; }
-            try { Packets(); Device(); Models(); Devices(); Equaliser(); Surround(); Presets(dir); Mute(dir); StartUp(dir); Safety(dir); Photos(dir); Games(dir); if (a.Length > 0) Shots(a[0], dir); }
+            try { Packets(); Device(); Quiet(); Models(); Devices(); Equaliser(); Surround(); Presets(dir); Mute(dir); StartUp(dir); Safety(dir); Photos(dir); Games(dir); if (a.Length > 0) Shots(a[0], dir); }
             finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;
@@ -149,6 +150,16 @@ namespace Headroom
             plugged = false; f.Dispose(); Is(true, Until(delegate { return !h.State.Dongle; }), "unplugged");
             f = new FakeHeadset(); plugged = true; h.Refresh(); Is(true, Until(delegate { return h.State.Battery == 78; }), "plugged back in");
             h.Dispose();
+        }
+
+        // The dongle is connected, but the headset stays silent for a while after it's switched on.
+        static void Quiet()
+        {
+            var f = new FakeHeadset { Silent = true }; int raised = 0; var h = new Headset(delegate { return f; }); h.Changed += delegate { raised++; }; h.Refresh();
+            Is(true, Until(delegate { return raised > 0; }), "a silent headset doesn't hold things up"); var s = h.State;
+            Is(true, s.Linked && s.Quiet && s.Battery == null, "connected without an answer"); Is(10, s.PollSeconds, "so it's asked again soon");
+            f.Silent = false; h.RefreshBattery(); Is(true, Until(delegate { return h.State.AutoOff != null; }), "everything is read once it answers"); s = h.State;
+            Is(78, s.Battery, "battery after the wait"); Is(false, s.Quiet, "answering"); Is(300, s.PollSeconds, "back to asking now and then"); h.Dispose();
         }
 
         static void Models()
@@ -1052,7 +1063,7 @@ Pipe.SmallCable = a[k].EndsWith("small"); a[k] = a[k].Replace("small", ""); Pipe
                 Action settle = delegate { for (int i = 0; i < 20; i++) { w.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); Thread.Sleep(15); } };
                 w.WindowState = WindowState.Minimized; settle(); Is(false, main.Tucked, "minimising stays normal while the setting is off"); w.WindowState = WindowState.Normal; settle();
                 settings.ToTray = true; w.WindowState = WindowState.Minimized; settle(); Is(true, main.Tucked && !w.IsVisible, "minimising moves the window to the tray");
-                Is("78", main.TuckLabel, "the icon by the clock shows the battery"); f.Battery = 41; main.Polling.Interval = TimeSpan.FromMilliseconds(100); settle(); settle(); main.Polling.Interval = TimeSpan.FromMinutes(5); Is("41", main.TuckLabel, "and keeps it up to date");
+                Is("78", main.TuckLabel, "the icon by the clock shows the battery"); f.Battery = 41; h.RefreshBattery(); settle(); Is("41", main.TuckLabel, "and keeps it up to date");
                 f.Event(12, 0); settle(); Is("–", main.TuckLabel, "a headset that's off has no level"); f.Event(12, 1); settle(); settle(); f.Battery = 78; h.RefreshBattery(); settle(); Is("78", main.TuckLabel, "and it's back when the headset is");
                 using (var one = BatteryIcon.Picture("78", false, false)) one.Save(Path.Combine(folder, "tray.png"));
                 using (Summon.Listen(delegate { w.Dispatcher.BeginInvoke(new Action(main.Untuck)); })) { Is(true, Summon.Call(), "a second start finds the window"); settle(); }
