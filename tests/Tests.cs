@@ -280,7 +280,7 @@ namespace Headroom
             Is(2, Pictures.Of("Cloud III S").Count, "only colours that exist are offered"); Is(red, Pictures.Pick("Cloud III S", null), "a photo by itself"); Is(white, Pictures.Pick("Cloud III S", "White"), "your colour");
             Is(red, Pictures.Pick("Cloud III S", "Pink"), "a colour this headset lacks"); Is(own, Pictures.Pick("Cloud III S", own), "your own picture"); Is(red, Pictures.Pick("Cloud III S", own + "x"), "your own picture is gone");
             Is(null, Pictures.Pick("Cloud III S", Pictures.Drawing), "the drawing by choice"); Is(null, Pictures.Pick(null, "White"), "no headset"); Is(null, Pictures.Pick("Cloud Alpha 2 Wireless", null), "a model without a photo");
-            Is(true, Pictures.Load(red) != null, "a photo opens"); File.WriteAllText(own, "x"); Is(null, Pictures.Load(own), "a file that isn't a picture");
+            Is(true, Pictures.Load(red) != null, "a photo opens"); File.WriteAllText(own, "x"); Is(null, Pictures.Load(own), "a file that isn't a picture"); File.Delete(own); Is(false, File.Exists(own), "it isn't left open");
             var s = new Settings(box) { Picture = own }; s.Save(); Is(own, new Settings(box).Picture, "the picture is kept"); Pictures.Folder = old;
         }
 

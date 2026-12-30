@@ -59,7 +59,8 @@ namespace Headroom
             try
             {
                 var b = new BitmapImage(); b.BeginInit();
-                b.UriSource = new Uri(file); b.DecodePixelWidth = 540; b.CacheOption = BitmapCacheOption.OnLoad; b.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                b.StreamSource = new MemoryStream(File.ReadAllBytes(file)); // from memory, so the file is never left open
+                b.DecodePixelWidth = 540; b.CacheOption = BitmapCacheOption.OnLoad; b.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
                 b.EndInit(); b.Freeze(); return b;
             }
             catch (Exception) { return null; } // damaged, not a picture, or removed meanwhile
